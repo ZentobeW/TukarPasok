@@ -1,0 +1,212 @@
+@import "tailwindcss";
+
+:root {
+  color-scheme: light dark;
+
+  --bg-canvas: light-dark(#F4F1EA, #161412);
+  --bg-surface: light-dark(#FCFBF8, #1F1C19);
+  --bg-well: light-dark(#EBE6DC, #292520);
+  --ink-primary: light-dark(#1C1917, #F5F2EB);
+  --ink-secondary: light-dark(#524B42, #C4BCB1);
+  --border-rule: light-dark(#D5CEC1, #3A342E);
+  --border-control: light-dark(#6E655A, #968C80);
+
+  --accent-ochre: light-dark(#9E3F14, #EA8C55);
+  --accent-ochre-ink: light-dark(#FCFBF8, #161412);
+  --accent-ochre-hover: light-dark(#7E310E, #F2A374);
+  --accent-ochre-tint: light-dark(#FBF0E6, #311E14);
+  --accent-ochre-tint-ink: light-dark(#8C350F, #F2A374);
+
+  --status-pine-ink: light-dark(#155E3E, #78EBC0);
+  --status-pine-bg: light-dark(#E6F3EC, #12291F);
+  --status-crimson-ink: light-dark(#9F1D22, #FBA7AA);
+  --status-crimson-bg: light-dark(#FBEAEA, #2E1416);
+
+  --focus-ring: light-dark(#9E3F14, #EA8C55);
+}
+
+:root:has(> head > meta[name="color-scheme"][content="dark"]) {
+  color-scheme: dark;
+}
+
+:root:has(> head > meta[name="color-scheme"][content="light"]) {
+  color-scheme: light;
+}
+
+/* Base layer: interactive affordances and typography */
+@layer base {
+  html {
+    background-color: var(--bg-canvas);
+    color: var(--ink-primary);
+    font-family: var(--font-sans), system-ui, -apple-system, sans-serif;
+    -webkit-font-smoothing: antialiased;
+    scroll-padding-bottom: 5rem;
+  }
+
+  body {
+    background-color: var(--bg-canvas);
+    color: var(--ink-primary);
+    margin: 0;
+    min-height: 100dvh;
+    overflow-x: clip;
+  }
+
+  a[href],
+  button,
+  summary,
+  select,
+  label[for],
+  label:has(> input[type="checkbox"], > input[type="radio"]),
+  [role="button"],
+  [role="link"],
+  [role="tab"],
+  [role="menuitem"],
+  [role="option"],
+  [role="switch"],
+  input[type="checkbox"],
+  input[type="radio"],
+  input[type="submit"],
+  input[type="button"],
+  input[type="reset"] {
+    cursor: pointer;
+  }
+
+  :disabled,
+  [aria-disabled="true"] {
+    cursor: not-allowed;
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--focus-ring);
+    outline-offset: 2px;
+  }
+}
+
+.font-display {
+  font-family: var(--font-display), Georgia, serif;
+}
+
+.font-mono-tabular {
+  font-family: var(--font-mono), ui-monospace, SFMono-Regular, monospace;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Identity motif: double-rule industrial ledger header */
+.ledger-double-rule {
+  border-top: 2px solid var(--ink-primary);
+  padding-top: 2px;
+}
+
+.ledger-double-rule-inner {
+  border-top: 1px solid var(--border-rule);
+}
+
+/* Skip link for keyboard navigation (R-32) */
+.skip-link {
+  position: absolute;
+  top: -64px;
+  left: 16px;
+  z-index: 60;
+  padding: 10px 16px;
+  background-color: var(--ink-primary);
+  color: var(--bg-surface);
+  font-weight: 600;
+  text-decoration: none;
+  border-radius: 4px;
+}
+
+.skip-link:focus {
+  top: 12px;
+}
+
+/* Theme toggle icon visibility driven strictly by resolved color-scheme */
+.theme-label-dark {
+  display: inline-flex;
+}
+.theme-label-light {
+  display: none;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not(:has(> head > meta[name="color-scheme"][content="light"])) .theme-label-dark {
+    display: none;
+  }
+  :root:not(:has(> head > meta[name="color-scheme"][content="light"])) .theme-label-light {
+    display: inline-flex;
+  }
+}
+
+:root:has(> head > meta[name="color-scheme"][content="dark"]) .theme-label-dark {
+  display: none;
+}
+:root:has(> head > meta[name="color-scheme"][content="dark"]) .theme-label-light {
+  display: inline-flex;
+}
+
+/* Native <dialog> modal scroll containment (modern-web-guidance) */
+dialog.ledger-dialog {
+  margin: auto;
+  max-width: min(720px, calc(100vw - 24px));
+  max-height: calc(100dvh - 32px);
+  width: 100%;
+  padding: 0;
+  border: 1px solid var(--border-control);
+  border-radius: 2px;
+  background-color: var(--bg-surface);
+  color: var(--ink-primary);
+  box-shadow: 0 20px 50px rgba(0, 0, 0, 0.28);
+}
+
+dialog.ledger-dialog:modal {
+  overscroll-behavior: contain;
+}
+
+dialog.ledger-dialog::backdrop {
+  background-color: rgba(22, 20, 18, 0.62);
+  overflow: hidden;
+  overscroll-behavior: contain;
+}
+
+/* Responsive 3-state workbench grid: phone (<768px), tablet (768-1179px), desktop (>=1180px) */
+.workbench-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 16px;
+}
+
+@media (min-width: 768px) {
+  .workbench-grid {
+    grid-template-columns: minmax(280px, 320px) minmax(0, 1fr);
+    gap: 20px;
+  }
+  .workbench-trace-col {
+    grid-column: 1 / -1;
+  }
+}
+
+@media (min-width: 1180px) {
+  .workbench-grid {
+    grid-template-columns: 312px minmax(0, 1fr) 348px;
+    gap: 20px;
+    align-items: start;
+  }
+  .workbench-trace-col {
+    grid-column: auto;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .btn-transition {
+    transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease,
+      transform 100ms ease;
+  }
+  .btn-transition:active:not(:disabled) {
+    transform: translateY(1px);
+  }
+}
+
+@media print {
+  body > *:not(dialog[open]) {
+    display: none;
+  }
+}
