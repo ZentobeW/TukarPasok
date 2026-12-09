@@ -167,8 +167,59 @@ dialog.ledger-dialog::backdrop {
   }
 }
 
+.print-only-sheet {
+  display: none;
+}
+
 @media print {
-  body > *:not(dialog[open]) {
-    display: none;
+  @page {
+    size: A4 portrait;
+    margin: 14mm;
+  }
+
+  :root,
+  html,
+  html.dark,
+  body {
+    color-scheme: light !important;
+    background: #ffffff !important;
+    color: #1c1917 !important;
+    height: auto !important;
+    min-height: 0 !important;
+    overflow: visible !important;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+
+  /* When Sample Request modal is open or Print button is clicked, hide screen chrome and Top-Layer dialog, and print the normal-flow A4 sheet */
+  body:has(.print-only-sheet) .no-print,
+  html[data-printing-sheet="true"] .no-print,
+  dialog.ledger-dialog {
+    display: none !important;
+  }
+
+  .print-hide-always {
+    display: none !important;
+  }
+
+  body:has(.print-only-sheet) .app-shell,
+  html[data-printing-sheet="true"] .app-shell {
+    display: block !important;
+    min-height: 0 !important;
+    padding: 0 !important;
+    margin: 0 !important;
+    background: #ffffff !important;
+  }
+
+  .print-only-sheet {
+    display: block !important;
+    width: 100% !important;
+    background: #ffffff !important;
+    color: #1c1917 !important;
+  }
+
+  .print-avoid-break {
+    break-inside: avoid;
+    page-break-inside: avoid;
   }
 }

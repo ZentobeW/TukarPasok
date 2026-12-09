@@ -87,6 +87,133 @@ function friendlyStepTitle(stepType: TraceStep["stepType"]): string {
   }
 }
 
+function buildHumanBreakdown(step: TraceStep): Array<{ label: string; value: string }> {
+  const p = step.payload;
+  const rows: Array<{ label: string; value: string }> = [];
+
+  if (typeof p.extracted_fx_idr === "number") {
+    rows.push({ label: "USD exchange rate used", value: formatIdr(p.extracted_fx_idr) });
+  }
+  if (typeof p.supplier_price_hike_pct === "number") {
+    rows.push({ label: "Supplier price increase", value: `+${p.supplier_price_hike_pct}%` });
+  }
+  if (typeof p.import_delay_days === "number") {
+    rows.push({
+      label: "Shipment delay",
+      value: p.import_delay_days > 0 ? `${p.import_delay_days} days late` : "No delay mentioned",
+    });
+  }
+  if (typeof p.spec_alias === "string" && p.spec_alias) {
+    rows.push({ label: "Material matched", value: p.spec_alias });
+  }
+  if (Array.isArray(p.matched_flags) && p.matched_flags.length > 0) {
+    rows.push({ label: "What was blocked", value: p.matched_flags.map(String).join(", ") });
+    rows.push({ label: "Approval lock", value: "Still protected (nothing sent automatically)" });
+  }
+  if (Array.isArray(p.excluded_skus) && p.excluded_skus.length > 0) {
+    const names = p.excluded_skus
+      .map((item) =>
+        typeof item === "object" && item !== null && "materialName" in item
+          ? String((item as { materialName: unknown }).materialName)
+          : String(item)
+      )
+      .join(", ");
+    rows.push({ label: "Protected buyer items", value: names });
+    rows.push({ label: "Reason", value: "Requires buyer approval before any change" });
+  }
+  if (typeof p.baseline_margin_pct === "number") {
+    rows.push({ label: "Original profit margin", value: `${p.baseline_margin_pct.toFixed(1)}%` });
+  }
+  if (typeof p.shocked_margin_pct === "number") {
+    rows.push({
+      label: "Profit margin after hike",
+      value: `${p.shocked_margin_pct.toFixed(1)}%`,
+    });
+  }
+  if (Array.isArray(p.fx_sensitivity_band) && p.fx_sensitivity_band.length > 0) {
+    const bandText = p.fx_sensitivity_band
+      .map((pt) => {
+        const o = pt as { label?: string; importMarginPct?: number };
+        return `${o.label ?? ""}: ${typeof o.importMarginPct === "number" ? o.importMarginPct.toFixed(1) : "?"}%`;
+      })
+      .join(" | ");
+    rows.push({ label: "If USD rate moves", value: bandText });
+  }
+  if (typeof p.required_qty === "number") {
+    rows.push({
+      label: "Quantity needed",
+      value: p.required_qty.toLocaleString("id-ID"),
+    });
+  }
+  if (typeof p.blended_unit_price_idr === "number" && p.blended_unit_price_idr > 0) {
+    rows.push({
+      label: "Average local mill price",
+      value: formatIdr(p.blended_unit_price_idr),
+    });
+  }
+  if (Array.isArray(p.allocations) && p.allocations.length > 0) {
+    const allocText = p.allocations
+      .map((a) => {
+        const o = a as { supplier?: string; qty?: number; unit_price_idr?: number };
+        const found = SYNTHETIC_SUPPLIERS.find((s) => s.supplierCode === o.supplier);
+        const name = found ? found.supplierName.replace(" (Synthetic)", "") : o.supplier ?? "Mill";
+        return `${name}: ${(o.qty ?? 0).toLocaleString("id-ID")} at ${formatIdr(o.unit_price_idr ?? 0)}`;
+      })
+      .join(" + ");
+    rows.push({ label: "Mill split plan", value: allocText });
+  }
+  if (typeof p.smallest_relaxation === "object" && p.smallest_relaxation !== null) {
+    const rel = p.smallest_relaxation as {
+      currentLabel?: string;
+      suggestedLabel?: string;
+      rationale?: string;
+    };
+    rows.push({
+      label: "Closest working adjustment",
+      value: `Change ${rel.currentLabel ?? ""} to ${rel.suggestedLabel ?? ""}`,
+    });
+    if (rel.rationale) {
+      rows.push({ label: "Effect", value: rel.rationale });
+    }
+  }
+  if (Array.isArray(p.applied_rules) && p.applied_rules.length > 0) {
+    rows.push({ label: "Applied manager rules", value: p.applied_rules.map(String).join("; ") });
+  }
+  if (typeof p.db_status === "string") {
+    rows.push({
+      label: "Current approval lock",
+      value:
+        p.db_status === "WAITING_APPROVAL"
+          ? "Locked until Manager clicks Approve"
+          : "Paused until limits are adjusted",
+    });
+  }
+  if (typeof p.approved_by === "string") {
+    rows.push({
+      label: "Confirmed by",
+      value: `${p.approved_by.replace(" (Synthetic)", "")} (Manager)`,
+    });
+  }
+  if (typeof p.rfq_code === "string") {
+    rows.push({ label: "Sample request number", value: p.rfq_code });
+  }
+  if (typeof p.sample_eta_days === "number") {
+    rows.push({ label: "Expected sample arrival", value: `${p.sample_eta_days} business day(s)` });
+  }
+  if (typeof p.branch === "string" && p.branch === "NO_DOMESTIC_SUBSTITUTE_ESCALATION") {
+    rows.push({
+      label: "Recommended action",
+      value: "Negotiate 50/50 currency-risk sharing with the current import supplier",
+    });
+  }
+
+  if (rows.length === 0) {
+    rows.push({ label: "Outcome", value: step.summary });
+  }
+
+  return rows;
+}
+
 function buildInitialGarmentRun(): ProcurementRunState {
   const bom = SYNTHETIC_BOMS[0];
   const rawSignalText = bom.defaultShockNotice;
@@ -226,6 +353,7 @@ export function ProcurementConsole() {
   const [manualEditError, setManualEditError] = useState<string | null>(null);
 
   const [rfqDialogOpen, setRfqDialogOpen] = useState<boolean>(false);
+  const [showDevTrace, setShowDevTrace] = useState<boolean>(false);
 
   const timersRef = useRef<number[]>([]);
 
@@ -890,17 +1018,17 @@ export function ProcurementConsole() {
   );
 
   return (
-    <div className="flex min-h-dvh flex-col bg-[var(--bg-canvas)] text-[var(--ink-primary)] pb-28">
-      <a href="#workspace" className="skip-link">
+    <div className="app-shell flex min-h-dvh flex-col bg-[var(--bg-canvas)] text-[var(--ink-primary)] pb-28">
+      <a href="#workspace" className="skip-link no-print">
         Skip to supplier price check
       </a>
 
-      <div aria-live="polite" aria-atomic="true" className="sr-only">
+      <div aria-live="polite" aria-atomic="true" className="sr-only no-print">
         {announcement}
       </div>
 
       {/* Clean, friendly header */}
-      <header className="border-b border-[var(--border-rule)] bg-[var(--bg-surface)] px-4 py-5 sm:px-8 lg:px-10">
+      <header className="no-print border-b border-[var(--border-rule)] bg-[var(--bg-surface)] px-4 py-5 sm:px-8 lg:px-10">
         <div className="mx-auto flex max-w-[1280px] flex-wrap items-center justify-between gap-4">
           <div>
             <p className="text-xs font-semibold text-[var(--teal)]">TukarPasok</p>
@@ -972,7 +1100,7 @@ export function ProcurementConsole() {
       <main
         id="workspace"
         tabIndex={-1}
-        className="mx-auto w-full max-w-[1280px] flex-1 px-4 py-6 sm:px-8 lg:px-10 lg:py-7"
+        className="no-print mx-auto w-full max-w-[1280px] flex-1 px-4 py-6 sm:px-8 lg:px-10 lg:py-7"
       >
         {/* Friendly intro strip */}
         <div className="mb-6 flex flex-wrap items-center justify-between gap-3 border-b border-[var(--border-rule)] pb-5">
@@ -1868,24 +1996,39 @@ export function ProcurementConsole() {
             ) : null}
 
             <section className="overflow-hidden rounded-xl border border-[var(--border-rule)] bg-[var(--bg-surface)] shadow-xs">
-              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border-rule)] px-5 py-4 sm:px-6 sm:py-5">
+              <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--border-rule)] px-5 py-4 sm:px-6 sm:py-5">
                 <div>
                   <h2 className="text-base font-semibold text-[var(--ink-primary)]">
                     How TukarPasok checked {selectedBom.productName}
                   </h2>
                   <p className="mt-0.5 text-xs text-[var(--ink-secondary)]">
                     {activeRun
-                      ? `${activeRun.traceSteps.length} step(s) logged. Open any item to inspect technical tool details.`
+                      ? `${activeRun.traceSteps.length} step(s) recorded. Open any step for a clear breakdown.`
                       : "No check has been run for this order yet."}
                   </p>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => setDockView("workspace")}
-                  className="btn-transition min-h-[44px] rounded-lg border border-[var(--border-control)] px-4 text-sm font-medium text-[var(--ink-primary)] hover:bg-[var(--bg-well)]"
-                >
-                  Back to workspace
-                </button>
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={showDevTrace}
+                    onClick={() => setShowDevTrace((prev) => !prev)}
+                    className={`btn-transition min-h-[44px] rounded-lg border px-3.5 text-xs font-semibold ${
+                      showDevTrace
+                        ? "border-[var(--teal)] bg-[var(--teal-tint-bg)] text-[var(--teal)]"
+                        : "border-[var(--border-control)] bg-[var(--bg-surface)] text-[var(--ink-secondary)] hover:bg-[var(--bg-well)]"
+                    }`}
+                  >
+                    Developer view: {showDevTrace ? "On" : "Off"}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setDockView("workspace")}
+                    className="btn-transition min-h-[44px] rounded-lg border border-[var(--border-control)] px-4 text-sm font-medium text-[var(--ink-primary)] hover:bg-[var(--bg-well)]"
+                  >
+                    Back to workspace
+                  </button>
+                </div>
               </div>
 
               {!activeRun || activeRun.traceSteps.length === 0 ? (
@@ -1894,35 +2037,69 @@ export function ProcurementConsole() {
                 </div>
               ) : (
                 <ol className="divide-y divide-[var(--border-soft)]">
-                  {activeRun.traceSteps.map((step) => (
-                    <li key={step.id} className="p-5 sm:px-6">
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <span
-                          className={`text-xs font-semibold ${
-                            step.stepType === "SECURITY_GUARD"
-                              ? "text-[var(--crimson-ink)]"
-                              : step.stepType === "HITL_LOCK"
-                                ? "text-[var(--gold-ink)]"
-                                : "text-[var(--teal)]"
-                          }`}
-                        >
-                          Step {step.stepOrder} · {friendlyStepTitle(step.stepType)}
-                        </span>
-                        <span className="font-mono-tabular text-xs text-[var(--ink-secondary)]">
-                          {step.timestamp} ({step.latencyMs}ms)
-                        </span>
-                      </div>
-                      <p className="mt-1.5 text-sm text-[var(--ink-primary)]">{step.summary}</p>
-                      <details className="mt-2.5">
-                        <summary className="text-xs font-medium text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]">
-                          Technical details{step.toolName ? ` (${step.toolName})` : ""}
-                        </summary>
-                        <pre className="font-mono-tabular mt-2 overflow-x-auto rounded-lg border border-[var(--border-rule)] bg-[var(--bg-well)] p-3 text-xs leading-relaxed text-[var(--ink-primary)]">
-                          {JSON.stringify(step.payload, null, 2)}
-                        </pre>
-                      </details>
-                    </li>
-                  ))}
+                  {activeRun.traceSteps.map((step) => {
+                    const humanRows = buildHumanBreakdown(step);
+                    return (
+                      <li key={step.id} className="p-5 sm:px-6">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <span
+                            className={`text-xs font-semibold ${
+                              step.stepType === "SECURITY_GUARD"
+                                ? "text-[var(--crimson-ink)]"
+                                : step.stepType === "HITL_LOCK"
+                                  ? "text-[var(--gold-ink)]"
+                                  : "text-[var(--teal)]"
+                            }`}
+                          >
+                            Step {step.stepOrder} · {friendlyStepTitle(step.stepType)}
+                            {showDevTrace && step.toolName ? (
+                              <span className="font-mono-tabular ml-2 font-normal text-[var(--ink-secondary)]">
+                                ({step.toolName})
+                              </span>
+                            ) : null}
+                          </span>
+                          <span className="font-mono-tabular text-xs text-[var(--ink-secondary)]">
+                            {step.timestamp}
+                            {showDevTrace ? ` · ${step.latencyMs}ms` : ""}
+                          </span>
+                        </div>
+                        <p className="mt-1.5 text-sm text-[var(--ink-primary)]">{step.summary}</p>
+                        <details className="mt-2.5">
+                          <summary className="text-xs font-semibold text-[var(--teal)] hover:underline">
+                            See breakdown
+                          </summary>
+                          <div className="mt-2.5 rounded-lg border border-[var(--border-rule)] bg-[var(--bg-well)] p-3.5">
+                            <dl className="divide-y divide-[var(--border-soft)] text-xs">
+                              {humanRows.map((row) => (
+                                <div
+                                  key={`${step.id}-${row.label}`}
+                                  className="grid grid-cols-1 gap-1 py-2 first:pt-0 last:pb-0 sm:grid-cols-[190px_1fr] sm:gap-3"
+                                >
+                                  <dt className="font-medium text-[var(--ink-secondary)]">
+                                    {row.label}
+                                  </dt>
+                                  <dd className="font-semibold text-[var(--ink-primary)]">
+                                    {row.value}
+                                  </dd>
+                                </div>
+                              ))}
+                            </dl>
+
+                            {showDevTrace ? (
+                              <div className="mt-3 border-t border-[var(--border-rule)] pt-3">
+                                <p className="font-mono-tabular text-[11px] font-semibold text-[var(--ink-secondary)]">
+                                  Raw tool payload ({step.toolName ?? step.stepType})
+                                </p>
+                                <pre className="font-mono-tabular mt-1.5 overflow-x-auto rounded border border-[var(--border-rule)] bg-[var(--bg-surface)] p-2.5 text-[11px] leading-relaxed text-[var(--ink-primary)]">
+                                  {JSON.stringify(step.payload, null, 2)}
+                                </pre>
+                              </div>
+                            ) : null}
+                          </div>
+                        </details>
+                      </li>
+                    );
+                  })}
                 </ol>
               )}
             </section>
@@ -2022,7 +2199,7 @@ export function ProcurementConsole() {
         ) : null}
       </main>
 
-      <footer className="mx-auto w-full max-w-[1280px] px-4 pb-8 pt-2 text-xs text-[var(--ink-secondary)] sm:px-8 lg:px-10">
+      <footer className="no-print mx-auto w-full max-w-[1280px] px-4 pb-8 pt-2 text-xs text-[var(--ink-secondary)] sm:px-8 lg:px-10">
         <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--border-rule)] pt-4">
           <span>TukarPasok · Built for Tech League 2026, GDGoC IPB University</span>
           <span>Demo mode using synthetic factory and mill data</span>
@@ -2032,7 +2209,7 @@ export function ProcurementConsole() {
       {/* Friendly Floating Bottom Dock */}
       <nav
         aria-label="Primary navigation"
-        className="fixed bottom-6 left-1/2 z-40 -translate-x-1/2 rounded-xl bg-[var(--dock-bg)] p-1.5 shadow-lg"
+        className="no-print fixed bottom-6 left-1/2 z-40 -translate-x-1/2 rounded-xl bg-[var(--dock-bg)] p-1.5 shadow-lg"
       >
         <div role="tablist" aria-label="Workspace views" className="flex items-center gap-1">
           {(
