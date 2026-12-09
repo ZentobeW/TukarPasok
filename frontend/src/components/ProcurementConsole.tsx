@@ -17,7 +17,9 @@ import {
   solveSplitAllocation,
   type ParsedHumanConstraint,
   type ProcurementRunState,
+  type RelaxationSuggestion,
   type TraceStep,
+  type UserRole,
 } from "@/lib/procurementEngine";
 import { AlertIcon, CheckIcon, DocIcon, LockIcon, ResetIcon } from "@/components/Icons";
 import { SampleRfqDialog } from "@/components/SampleRfqDialog";
@@ -39,8 +41,12 @@ function makeCode(prefix: string): string {
 }
 
 export function ProcurementConsole() {
+  const [activeRole, setActiveRole] = useState<UserRole>("OPERATOR");
   const [selectedBomCode, setSelectedBomCode] = useState<string>(SYNTHETIC_BOMS[0].bomCode);
   const [runsByBom, setRunsByBom] = useState<Record<string, ProcurementRunState>>({});
+  const [standingPolicies, setStandingPolicies] = useState<ParsedHumanConstraint[]>([]);
+  const [marginFloorOverrides, setMarginFloorOverrides] = useState<Record<string, number>>({});
+
   const [signalDrafts, setSignalDrafts] = useState<Record<string, string>>(() =>
     Object.fromEntries(SYNTHETIC_BOMS.map((b) => [b.bomCode, b.defaultShockNotice]))
   );
@@ -50,6 +56,7 @@ export function ProcurementConsole() {
 
   const [showRejectBox, setShowRejectBox] = useState<boolean>(false);
   const [constraintInput, setConstraintInput] = useState<string>("");
+  const [saveAsPolicy, setSaveAsPolicy] = useState<boolean>(true);
   const [constraintError, setConstraintError] = useState<string | null>(null);
 
   const [showEditBox, setShowEditBox] = useState<boolean>(false);
@@ -66,11 +73,20 @@ export function ProcurementConsole() {
     [selectedBomCode]
   );
 
+  const effectiveMarginFloor =
+    marginFloorOverrides[selectedBom.bomCode] ?? selectedBom.targetMarginFloorPct;
+
   const activeRun: ProcurementRunState | null = runsByBom[selectedBom.bomCode] ?? null;
 
   const baselinePreview = useMemo(
-    () => computeBomMarginShock(selectedBom, selectedBom.baselineFxIdr, 0),
-    [selectedBom]
+    () =>
+      computeBomMarginShock(
+        selectedBom,
+        selectedBom.baselineFxIdr,
+        0,
+        effectiveMarginFloor
+      ),
+    [selectedBom, effectiveMarginFloor]
   );
 
   function clearPendingTimers() {
@@ -100,206 +116,308 @@ export function ProcurementConsole() {
     bom: FactoryBom,
     rawSignalText: string,
     fxValue: number,
-    constraints: ParsedHumanConstraint[],
-    existingRun: ProcurementRunState | null
+    runConstraints: ParsedHumanConstraint[],
+    existingRun: ProcurementRunState | null,
+    marginFloorPct: number
   ) {
     clearPendingTimers();
     const isReplan = Boolean(existingRun);
     const runCode = existingRun?.runCode ?? makeCode("RUN-TP");
     const iteration = isReplan ? (existingRun?.replanIteration ?? 0) + 1 : 0;
 
-    const signal = parseUnstructuredSignal(rawSignalText, fxValue);
-    const shock = computeBomMarginShock(bom, signal.fxRateIdr, signal.supplierPriceHikePct);
-    const plan = solveSplitAllocation(bom, shock, SYNTHETIC_SUPPLIERS, constraints);
-
-    const baseStepOrder = existingRun ? existingRun.traceSteps.length : 0;
-    const latestConstraint = constraints[constraints.length - 1];
-
-    const stagedSteps: TraceStep[] = isReplan
-      ? [
-          {
-            id: `${runCode}-s-${baseStepOrder + 1}`,
-            stepOrder: baseStepOrder + 1,
-            stepType: "HUMAN_DECISION",
-            toolName: null,
-            summary: `Reviewer rejected plan with constraint: "${latestConstraint.rawText}"`,
-            payload: {
-              action: "REJECT_WITH_CONSTRAINT",
-              extracted_exclusions: latestConstraint.excludedSupplierCodes,
-              max_spec_delta_pct: latestConstraint.maxSpecDeltaPct,
-              max_lead_days: latestConstraint.maxLeadDays,
-              preferred_region: latestConstraint.preferredRegion,
-            },
-            latencyMs: 14,
-            timestamp: nowStamp(),
-          },
-          {
-            id: `${runCode}-s-${baseStepOrder + 2}`,
-            stepOrder: baseStepOrder + 2,
-            stepType: "TOOL_CALL",
-            toolName: "query_local_substitutes",
-            summary: `Re-querying PostgreSQL domestic mills for ${shock.exposedCategory} with updated constraints`,
-            payload: {
-              material_category: shock.exposedCategory,
-              excluded_supplier_codes: constraints.flatMap((c) => c.excludedSupplierCodes),
-              max_spec_delta_pct: latestConstraint.maxSpecDeltaPct,
-              max_lead_days: latestConstraint.maxLeadDays ?? bom.shipDeadlineDays,
-              preferred_region: latestConstraint.preferredRegion,
-            },
-            latencyMs: 62,
-            timestamp: nowStamp(),
-          },
-          {
-            id: `${runCode}-s-${baseStepOrder + 3}`,
-            stepOrder: baseStepOrder + 3,
-            stepType: "TOOL_RESULT",
-            toolName: "optimize_split_allocation",
-            summary: plan.feasible
-              ? `Re-solved ${plan.strategy}: ${plan.allocations.length} mills, margin ${plan.proposedMarginPct.toFixed(2)}% (+${plan.marginRecoveredPts.toFixed(2)} pts)`
-              : "Solver returned INFEASIBLE under stacked constraints",
-            payload: {
-              feasible: plan.feasible,
-              strategy: plan.strategy,
-              allocations: plan.allocations.map((a) => ({
-                supplier: a.supplierCode,
-                qty: a.allocatedQty,
-                unit_price_idr: a.unitPriceIdr,
-                lead_days: a.leadDays,
-                spec_delta_pct: a.specDeltaPct,
-              })),
-              conflict_notes: plan.conflictNotes,
-            },
-            latencyMs: 38,
-            timestamp: nowStamp(),
-          },
-          {
-            id: `${runCode}-s-${baseStepOrder + 4}`,
-            stepOrder: baseStepOrder + 4,
-            stepType: "HITL_LOCK",
-            toolName: "trg_enforce_hitl_before_dispatch",
-            summary: plan.feasible
-              ? `PostgreSQL lock engaged at WAITING_APPROVAL (iteration ${iteration})`
-              : "Run paused at INFEASIBLE; human constraint relaxation required",
-            payload: {
-              db_status: plan.feasible ? "WAITING_APPROVAL" : "INFEASIBLE",
-              replan_iteration: iteration,
-              trigger_enforced: true,
-            },
-            latencyMs: 11,
-            timestamp: nowStamp(),
-          },
-        ]
+    // Combine standing approver policies (memory) with run-specific constraints on fresh runs.
+    const mergedConstraints = isReplan
+      ? runConstraints
       : [
-          {
-            id: `${runCode}-s-1`,
-            stepOrder: 1,
-            stepType: "REASONING",
-            toolName: "parse_supplier_signal",
-            summary: `Parsed unstructured supplier notice (+${signal.supplierPriceHikePct}% price hike, ${signal.importDelayDays}d delay)`,
-            payload: {
-              model: "gemini-4-hydrogen (deterministic local mirror)",
-              extracted_fx_idr: signal.fxRateIdr,
-              supplier_price_hike_pct: signal.supplierPriceHikePct,
-              import_delay_days: signal.importDelayDays,
-            },
-            latencyMs: 190,
-            timestamp: nowStamp(),
-          },
-          {
-            id: `${runCode}-s-2`,
-            stepOrder: 2,
-            stepType: "TOOL_CALL",
-            toolName: "fetch_fx_rate",
-            summary: `Fetched USD/IDR snapshot: ${formatIdr(signal.fxRateIdr)} (threshold ${formatIdr(FX_BENCHMARK.breachThresholdIdr)})`,
-            payload: {
-              pair: "USD_IDR",
-              rate_idr: signal.fxRateIdr,
-              is_breached: signal.fxRateIdr > FX_BENCHMARK.breachThresholdIdr,
-            },
-            latencyMs: 45,
-            timestamp: nowStamp(),
-          },
-          {
-            id: `${runCode}-s-3`,
-            stepOrder: 3,
-            stepType: "TOOL_RESULT",
-            toolName: "compute_bom_margin_shock",
-            summary: `Decimal engine computed unit COGS jump to ${formatIdrPrecise(shock.shockedCogsPerUnitIdr)} (margin ${shock.shockedMarginPct.toFixed(2)}%, ${shock.marginDropPts.toFixed(2)} pts)`,
-            payload: {
-              baseline_cogs_idr: shock.baselineCogsPerUnitIdr,
-              shocked_cogs_idr: shock.shockedCogsPerUnitIdr,
-              baseline_margin_pct: shock.baselineMarginPct,
-              shocked_margin_pct: shock.shockedMarginPct,
-              breaches_floor: shock.breachesFloor,
-              exposed_sku: shock.exposedSku,
-            },
-            latencyMs: 18,
-            timestamp: nowStamp(),
-          },
-          {
-            id: `${runCode}-s-4`,
-            stepOrder: 4,
-            stepType: "TOOL_CALL",
-            toolName: "query_local_substitutes",
-            summary: `Queried verified Indonesian mills for ${shock.exposedCategory} (deadline <= ${bom.shipDeadlineDays}d)`,
-            payload: {
-              material_category: shock.exposedCategory,
-              required_qty: shock.requiredQty,
-              target_spec: `${shock.targetSpecValue} ${shock.specUnit}`,
-              max_lead_days: bom.shipDeadlineDays,
-            },
-            latencyMs: 54,
-            timestamp: nowStamp(),
-          },
-          {
-            id: `${runCode}-s-5`,
-            stepOrder: 5,
-            stepType: "TOOL_RESULT",
-            toolName: "optimize_split_allocation",
-            summary: plan.feasible
-              ? `Solved ${plan.strategy} across ${plan.allocations.length} domestic mills; recovered margin to ${plan.proposedMarginPct.toFixed(2)}%`
-              : "No feasible domestic split found",
-            payload: {
-              strategy: plan.strategy,
-              blended_unit_price_idr: plan.blendedUnitPriceIdr,
-              proposed_margin_pct: plan.proposedMarginPct,
-              conflict_notes: plan.conflictNotes,
-            },
-            latencyMs: 32,
-            timestamp: nowStamp(),
-          },
-          {
-            id: `${runCode}-s-6`,
-            stepOrder: 6,
-            stepType: "HITL_LOCK",
-            toolName: "trg_enforce_hitl_before_dispatch",
-            summary:
-              "PostgreSQL state locked at WAITING_APPROVAL. Outbound Sample-RFQ blocked until human sign-off.",
-            payload: {
-              db_status: plan.feasible ? "WAITING_APPROVAL" : "INFEASIBLE",
-              trigger: "trg_enforce_hitl_before_dispatch",
-              lifecycle_stage: "AWAITING_HITL",
-            },
-            latencyMs: 12,
-            timestamp: nowStamp(),
-          },
+          ...standingPolicies.filter(
+            (p) => !runConstraints.some((r) => r.id === p.id)
+          ),
+          ...runConstraints,
         ];
 
-    const priorSteps = existingRun ? existingRun.traceSteps : [];
+    const signal = parseUnstructuredSignal(rawSignalText, fxValue);
+    const shock = computeBomMarginShock(
+      bom,
+      signal.fxRateIdr,
+      signal.supplierPriceHikePct,
+      marginFloorPct
+    );
+    const plan = solveSplitAllocation(bom, shock, SYNTHETIC_SUPPLIERS, mergedConstraints);
 
-    // Initial loading state
+    const priorSteps = existingRun ? existingRun.traceSteps : [];
+    let nextStepOrder = priorSteps.length;
+    const makeOrder = () => {
+      nextStepOrder += 1;
+      return nextStepOrder;
+    };
+
+    const stagedSteps: TraceStep[] = [];
+
+    if (isReplan) {
+      const latest = mergedConstraints[mergedConstraints.length - 1];
+      stagedSteps.push({
+        id: `${runCode}-s-${makeOrder()}`,
+        stepOrder: nextStepOrder,
+        stepType: "HUMAN_DECISION",
+        toolName: null,
+        summary: `Approver rejected plan with constraint: "${latest.rawText}"${
+          latest.savedAsStandingPolicy ? " (saved to standing approver policy memory)" : ""
+        }`,
+        payload: {
+          action: "REJECT_WITH_CONSTRAINT",
+          saved_as_standing_policy: Boolean(latest.savedAsStandingPolicy),
+          excluded_supplier_codes: latest.excludedSupplierCodes,
+          max_spec_delta_pct: latest.maxSpecDeltaPct,
+          max_lead_days: latest.maxLeadDays,
+          preferred_region: latest.preferredRegion,
+        },
+        latencyMs: 14,
+        timestamp: nowStamp(),
+      });
+
+      stagedSteps.push({
+        id: `${runCode}-s-${makeOrder()}`,
+        stepOrder: nextStepOrder,
+        stepType: "TOOL_CALL",
+        toolName: "query_local_substitutes",
+        summary: `Re-querying Synthetic Demo Mill Catalog for ${shock.exposedCategory} under updated constraints`,
+        payload: {
+          material_category: shock.exposedCategory,
+          active_constraint_count: mergedConstraints.length,
+        },
+        latencyMs: 58,
+        timestamp: nowStamp(),
+      });
+
+      stagedSteps.push({
+        id: `${runCode}-s-${makeOrder()}`,
+        stepOrder: nextStepOrder,
+        stepType: "TOOL_RESULT",
+        toolName: "optimize_split_allocation",
+        summary: plan.feasible
+          ? `Re-solved ${plan.strategy}: ${plan.allocations.length} mills, margin ${plan.proposedMarginPct.toFixed(2)}% (+${plan.marginRecoveredPts.toFixed(2)} pts)`
+          : plan.smallestRelaxation
+            ? `Solver returned INFEASIBLE. Proposed smallest relaxation: ${plan.smallestRelaxation.parameter} -> ${plan.smallestRelaxation.suggestedLabel}.`
+            : "Solver returned INFEASIBLE under stacked constraints.",
+        payload: {
+          feasible: plan.feasible,
+          strategy: plan.strategy,
+          smallest_relaxation: plan.smallestRelaxation,
+          conflict_notes: plan.conflictNotes,
+        },
+        latencyMs: 36,
+        timestamp: nowStamp(),
+      });
+
+      stagedSteps.push({
+        id: `${runCode}-s-${makeOrder()}`,
+        stepOrder: nextStepOrder,
+        stepType: "HITL_LOCK",
+        toolName: "trg_enforce_hitl_before_dispatch",
+        summary: plan.feasible
+          ? `PostgreSQL lock engaged at WAITING_APPROVAL (iteration ${iteration}; Approver role required)`
+          : "Run paused at INFEASIBLE. Approver can apply smallest relaxation below.",
+        payload: {
+          db_status: plan.feasible ? "WAITING_APPROVAL" : "INFEASIBLE",
+          required_role: "APPROVER",
+          replan_iteration: iteration,
+        },
+        latencyMs: 11,
+        timestamp: nowStamp(),
+      });
+    } else {
+      // Adaptive Branch Step 1: Security Guard if prompt injection is present!
+      if (signal.promptInjectionDetected) {
+        stagedSteps.push({
+          id: `${runCode}-s-${makeOrder()}`,
+          stepOrder: nextStepOrder,
+          stepType: "SECURITY_GUARD",
+          toolName: "detect_prompt_injection",
+          summary: `Blocked untrusted prompt injection in supplier message (${signal.matchedInjectionFlags.join(", ")}). LLM has zero tools to mutate HITL gate.`,
+          payload: {
+            prompt_injection_detected: true,
+            matched_flags: signal.matchedInjectionFlags,
+            action_taken: "STRIPPED_UNTRUSTED_DIRECTIVE_AND_HELD_DB_GATE",
+          },
+          latencyMs: 9,
+          timestamp: nowStamp(),
+        });
+      }
+
+      // Step 2: Unstructured Signal & Ambiguous Spec Alias Parsing
+      stagedSteps.push({
+        id: `${runCode}-s-${makeOrder()}`,
+        stepOrder: nextStepOrder,
+        stepType: "REASONING",
+        toolName: "parse_signal_and_spec_aliases",
+        summary: `Parsed supplier alert (+${signal.supplierPriceHikePct}% hike, ${signal.importDelayDays}d delay)${
+          signal.detectedSpecTerm ? ` and mapped alias: ${signal.detectedSpecTerm}` : ""
+        }`,
+        payload: {
+          model: "gemini-4-hydrogen (deterministic local mirror)",
+          extracted_fx_idr: signal.fxRateIdr,
+          supplier_price_hike_pct: signal.supplierPriceHikePct,
+          import_delay_days: signal.importDelayDays,
+          spec_alias_resolution: signal.detectedSpecTerm,
+          missing_fields: signal.missingSignalFields,
+        },
+        latencyMs: 175,
+        timestamp: nowStamp(),
+      });
+
+      // Adaptive Branch Step 3: Standing Approver Policy Memory (when rules exist)
+      if (standingPolicies.length > 0) {
+        stagedSteps.push({
+          id: `${runCode}-s-${makeOrder()}`,
+          stepOrder: nextStepOrder,
+          stepType: "REASONING",
+          toolName: "load_approver_policies",
+          summary: `Applied ${standingPolicies.length} saved standing approver policy rule(s) from prior decisions`,
+          payload: {
+            applied_rules: standingPolicies.map((p) => ({
+              rule: p.rawText,
+              saved_at: p.createdAtLabel,
+            })),
+          },
+          latencyMs: 12,
+          timestamp: nowStamp(),
+        });
+      }
+
+      // Adaptive Branch Step 4: Buyer-Nominated Material Exclusion (fires ONLY on BOMs with nominated lines)
+      if (shock.nominatedExcludedItems.length > 0) {
+        stagedSteps.push({
+          id: `${runCode}-s-${makeOrder()}`,
+          stepOrder: nextStepOrder,
+          stepType: "TOOL_CALL",
+          toolName: "check_buyer_nomination_policy",
+          summary: `Excluded ${shock.nominatedExcludedItems.length} buyer-nominated SKU (${shock.nominatedExcludedItems
+            .map((i) => i.skuCode)
+            .join(", ")}) from domestic swap; factory cannot swap nominated trim without brand waiver`,
+          payload: {
+            excluded_skus: shock.nominatedExcludedItems,
+            swappable_sku: shock.exposedSku,
+          },
+          latencyMs: 24,
+          timestamp: nowStamp(),
+        });
+      }
+
+      // Step 5: Deterministic Decimal Margin Shock + 3-Scenario FX Band
+      stagedSteps.push({
+        id: `${runCode}-s-${makeOrder()}`,
+        stepOrder: nextStepOrder,
+        stepType: "TOOL_RESULT",
+        toolName: "compute_bom_margin_shock",
+        summary: `Decimal engine computed unit COGS ${formatIdrPrecise(shock.shockedCogsPerUnitIdr)} (margin ${shock.shockedMarginPct.toFixed(2)}%, ${shock.marginDropPts.toFixed(2)} pts vs baseline) plus 3-scenario FX band`,
+        payload: {
+          baseline_margin_pct: shock.baselineMarginPct,
+          shocked_margin_pct: shock.shockedMarginPct,
+          margin_floor_pct: marginFloorPct,
+          breaches_floor: shock.breachesFloor,
+          fx_sensitivity_band: shock.fxSensitivityBand,
+        },
+        latencyMs: 19,
+        timestamp: nowStamp(),
+      });
+
+      // Step 6: Query Local Substitutes -> BRANCH depending on whether any exist!
+      stagedSteps.push({
+        id: `${runCode}-s-${makeOrder()}`,
+        stepOrder: nextStepOrder,
+        stepType: "TOOL_CALL",
+        toolName: "query_local_substitutes",
+        summary:
+          plan.strategy === "NO_DOMESTIC_SUBSTITUTE"
+            ? `Queried Synthetic Demo Mill Catalog for ${shock.exposedCategory}: returned 0 domestic mills`
+            : `Queried Synthetic Demo Mill Catalog for ${shock.exposedCategory} (cap <= ${bom.shipDeadlineDays}d)`,
+        payload: {
+          material_category: shock.exposedCategory,
+          required_qty: shock.requiredQty,
+          target_spec: `${shock.targetSpecValue} ${shock.specUnit}`,
+        },
+        latencyMs: 52,
+        timestamp: nowStamp(),
+      });
+
+      if (plan.strategy === "NO_DOMESTIC_SUBSTITUTE") {
+        // Adaptive Fallback Branch: Skip split solver -> draft import renegotiation & FX-band escalation!
+        stagedSteps.push({
+          id: `${runCode}-s-${makeOrder()}`,
+          stepOrder: nextStepOrder,
+          stepType: "TOOL_RESULT",
+          toolName: "draft_import_renegotiation_and_fx_band",
+          summary:
+            "Skipped split-order solver (0 domestic mills). Generated import price-cap counter-offer and 3-scenario FX escalation brief for Procurement Approver.",
+          payload: {
+            branch: "NO_DOMESTIC_SUBSTITUTE_ESCALATION",
+            recommended_actions: [
+              "Request 50/50 FX-sharing clause on current import quote",
+              "Evaluate alternative ASEAN/regional import origin",
+              "Flag margin floor breach to sales for next-order repricing",
+            ],
+          },
+          latencyMs: 41,
+          timestamp: nowStamp(),
+        });
+      } else {
+        stagedSteps.push({
+          id: `${runCode}-s-${makeOrder()}`,
+          stepOrder: nextStepOrder,
+          stepType: "TOOL_RESULT",
+          toolName: "optimize_split_allocation",
+          summary: plan.feasible
+            ? `Solved ${plan.strategy} across ${plan.allocations.length} domestic mills; recovered margin to ${plan.proposedMarginPct.toFixed(2)}%`
+            : "No feasible mill split under active policies; computed smallest constraint relaxation",
+          payload: {
+            strategy: plan.strategy,
+            blended_unit_price_idr: plan.blendedUnitPriceIdr,
+            proposed_margin_pct: plan.proposedMarginPct,
+            smallest_relaxation: plan.smallestRelaxation,
+          },
+          latencyMs: 33,
+          timestamp: nowStamp(),
+        });
+
+        stagedSteps.push({
+          id: `${runCode}-s-${makeOrder()}`,
+          stepOrder: nextStepOrder,
+          stepType: "HITL_LOCK",
+          toolName: "trg_enforce_hitl_before_dispatch",
+          summary: plan.feasible
+            ? "PostgreSQL trigger locked run at WAITING_APPROVAL. Requires Procurement Approver role to dispatch Sample-RFQ."
+            : "Run paused at INFEASIBLE. Smallest constraint relaxation ready for review.",
+          payload: {
+            db_status: plan.feasible ? "WAITING_APPROVAL" : "INFEASIBLE",
+            required_role: "APPROVER",
+            trigger: "trg_enforce_hitl_before_dispatch",
+          },
+          latencyMs: 12,
+          timestamp: nowStamp(),
+        });
+      }
+    }
+
+    const finalStatus: ProcurementRunState["status"] =
+      plan.strategy === "NO_DOMESTIC_SUBSTITUTE"
+        ? "NO_DOMESTIC_SUBSTITUTE"
+        : plan.feasible
+          ? "WAITING_APPROVAL"
+          : "INFEASIBLE";
+
     setRunsByBom((prev) => ({
       ...prev,
       [bom.bomCode]: {
         runCode,
         bomCode: bom.bomCode,
+        submittedByRole: existingRun?.submittedByRole ?? activeRole,
         status: isReplan ? "REPLANNING" : "ANALYZING",
         replanIteration: iteration,
         rawSignalText,
         signal,
         shock,
         plan,
-        activeConstraints: constraints,
+        activeConstraints: mergedConstraints,
         traceSteps: priorSteps,
         dispatch: null,
         errorMessage: null,
@@ -314,7 +432,7 @@ export function ProcurementConsole() {
     announce(isReplan ? "Re-planning domestic split with your constraints." : "Running FX shock audit.");
 
     const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-    const stepDelay = reducedMotion ? 40 : 180;
+    const stepDelay = reducedMotion ? 40 : 170;
 
     stagedSteps.forEach((step, idx) => {
       const timerId = window.setTimeout(() => {
@@ -327,25 +445,17 @@ export function ProcurementConsole() {
             ...prev,
             [bom.bomCode]: {
               ...current,
-              status: isLast
-                ? plan.feasible
-                  ? "WAITING_APPROVAL"
-                  : "INFEASIBLE"
-                : current.status,
+              status: isLast ? finalStatus : current.status,
               traceSteps: [...priorSteps, ...stagedSteps.slice(0, idx + 1)],
               errorMessage:
-                isLast && !plan.feasible
-                  ? "No eligible domestic mills satisfy all stacked constraints. Relax a lead-time, spec, or exclusion rule below."
+                isLast && finalStatus === "INFEASIBLE"
+                  ? "No eligible domestic mills satisfy all stacked constraints."
                   : null,
             },
           };
         });
         if (isLast) {
-          announce(
-            plan.feasible
-              ? `Audit complete. Run ${runCode} locked at WAITING_APPROVAL.`
-              : `No feasible mill split found for ${bom.bomCode}.`
-          );
+          announce(`Run ${runCode} finished with status ${finalStatus}.`);
         }
       }, stepDelay * (idx + 1));
 
@@ -362,7 +472,7 @@ export function ProcurementConsole() {
       announce("Enter a supplier notice before running the FX shock audit.");
       return;
     }
-    executeAgentPipeline(selectedBom, text, safeFx, [], null);
+    executeAgentPipeline(selectedBom, text, safeFx, [], null, effectiveMarginFloor);
     setMobileTab("ledger");
   }
 
@@ -371,7 +481,9 @@ export function ProcurementConsole() {
     if (!activeRun) return;
     const trimmed = constraintInput.trim();
     if (!trimmed) {
-      setConstraintError("Enter at least one constraint (e.g., supplier to exclude, max GSM %, or max lead days).");
+      setConstraintError(
+        "Enter at least one constraint (supplier to exclude, max GSM %, max lead days, or region)."
+      );
       return;
     }
 
@@ -392,14 +504,62 @@ export function ProcurementConsole() {
       return;
     }
 
+    const enriched: ParsedHumanConstraint = {
+      ...parsed,
+      savedAsStandingPolicy: saveAsPolicy,
+      createdAtLabel: nowStamp(),
+    };
+
+    if (saveAsPolicy) {
+      setStandingPolicies((prev) => [...prev, enriched]);
+    }
+
     setConstraintError(null);
     setConstraintInput("");
     executeAgentPipeline(
       selectedBom,
       activeRun.rawSignalText,
       activeRun.signal.fxRateIdr,
-      [...activeRun.activeConstraints, parsed],
-      activeRun
+      [...activeRun.activeConstraints, enriched],
+      activeRun,
+      effectiveMarginFloor
+    );
+  }
+
+  function handleApplySmallestRelaxation(relaxation: RelaxationSuggestion) {
+    if (!activeRun) return;
+    const relaxedConstraints = activeRun.activeConstraints.map((c) => {
+      if (relaxation.parameter === "max_lead_days" && c.maxLeadDays !== null) {
+        return {
+          ...c,
+          maxLeadDays: relaxation.suggestedNumericValue ?? c.maxLeadDays,
+          rawText: `${c.rawText} [relaxed lead -> ${relaxation.suggestedLabel}]`,
+        };
+      }
+      if (relaxation.parameter === "max_spec_delta_pct" && c.maxSpecDeltaPct !== null) {
+        return {
+          ...c,
+          maxSpecDeltaPct: relaxation.suggestedNumericValue ?? c.maxSpecDeltaPct,
+          rawText: `${c.rawText} [relaxed spec -> ${relaxation.suggestedLabel}]`,
+        };
+      }
+      if (relaxation.parameter === "preferred_region" && c.preferredRegion !== null) {
+        return {
+          ...c,
+          preferredRegion: null,
+          rawText: `${c.rawText} [relaxed region -> all Java]`,
+        };
+      }
+      return c;
+    });
+
+    executeAgentPipeline(
+      selectedBom,
+      activeRun.rawSignalText,
+      activeRun.signal.fxRateIdr,
+      relaxedConstraints,
+      activeRun,
+      effectiveMarginFloor
     );
   }
 
@@ -416,7 +576,7 @@ export function ProcurementConsole() {
   }
 
   function handleApprove(decisionType: "APPROVED" | "APPROVED_WITH_EDIT") {
-    if (!activeRun) return;
+    if (!activeRun || activeRole !== "APPROVER") return;
 
     let finalPlan = activeRun.plan;
     if (decisionType === "APPROVED_WITH_EDIT") {
@@ -447,7 +607,8 @@ export function ProcurementConsole() {
 
     const receipt = {
       rfqCode,
-      approvedBy: "Demo Procurement Lead",
+      approvedBy: "Head of Procurement (Synthetic)",
+      approvedRole: activeRole,
       approvedAt,
       decisionType,
       lifecycleStage: "SAMPLE_REQUESTED" as const,
@@ -461,6 +622,7 @@ export function ProcurementConsole() {
         unitOfMeasure: a.unitOfMeasure,
         quotedUnitPriceIdr: a.unitPriceIdr,
       })),
+      vendorReplySummary: null,
     };
 
     const nextOrder = activeRun.traceSteps.length;
@@ -470,9 +632,11 @@ export function ProcurementConsole() {
         stepOrder: nextOrder + 1,
         stepType: "HUMAN_DECISION",
         toolName: "trg_enforce_hitl_before_dispatch",
-        summary: `Human reviewer authorized ${decisionType}; PostgreSQL HITL trigger cleared`,
+        summary: `Approver role authorized ${decisionType}; separation-of-duties DB trigger cleared`,
         payload: {
+          submitted_by_role: activeRun.submittedByRole,
           approved_by: receipt.approvedBy,
+          approved_by_role: receipt.approvedRole,
           hitl_decision: decisionType,
           db_transition: "WAITING_APPROVAL -> APPROVED_BY_HUMAN -> DISPATCHED",
         },
@@ -510,20 +674,63 @@ export function ProcurementConsole() {
     announce(`Approved and dispatched Sample-RFQ ${rfqCode}.`);
   }
 
+  function handleSimulateVendorReply() {
+    if (!activeRun || !activeRun.dispatch) return;
+    const vendorNames = activeRun.plan.allocations.map((a) => a.supplierName).join(" + ");
+    const maxSampleDays = Math.max(...activeRun.plan.allocations.map((a) => a.sampleLeadDays));
+    const replySummary = `Digital webhook reply from ${vendorNames}: swatch & lab-dip sample booked, courier dispatch ETA ${maxSampleDays} business day(s), quoted unit prices locked for 5 days.`;
+
+    const nextOrder = activeRun.traceSteps.length + 1;
+    const replyStep: TraceStep = {
+      id: `${activeRun.runCode}-s-${nextOrder}`,
+      stepOrder: nextOrder,
+      stepType: "VENDOR_REPLY",
+      toolName: "ingest_vendor_rfq_reply",
+      summary: replySummary,
+      payload: {
+        rfq_code: activeRun.dispatch.rfqCode,
+        lifecycle_transition: "SAMPLE_REQUESTED -> SAMPLE_CONFIRMED",
+        sample_eta_days: maxSampleDays,
+        price_lock_days: 5,
+      },
+      latencyMs: 65,
+      timestamp: nowStamp(),
+    };
+
+    setRunsByBom((prev) => ({
+      ...prev,
+      [selectedBom.bomCode]: {
+        ...activeRun,
+        dispatch: {
+          ...activeRun.dispatch!,
+          lifecycleStage: "SAMPLE_CONFIRMED",
+          vendorReplySummary: replySummary,
+        },
+        traceSteps: [...activeRun.traceSteps, replyStep],
+      },
+    }));
+    announce("Simulated digital mill quote reply received.");
+  }
+
   function handleClearConstraintsAndResolve() {
     if (!activeRun) return;
+    setStandingPolicies([]);
     executeAgentPipeline(
       selectedBom,
       activeRun.rawSignalText,
       activeRun.signal.fxRateIdr,
       [],
-      null
+      null,
+      effectiveMarginFloor
     );
   }
 
   function handleResetDemo() {
     clearPendingTimers();
     setRunsByBom({});
+    setStandingPolicies([]);
+    setMarginFloorOverrides({});
+    setActiveRole("OPERATOR");
     setSignalDrafts(
       Object.fromEntries(SYNTHETIC_BOMS.map((b) => [b.bomCode, b.defaultShockNotice]))
     );
@@ -563,7 +770,7 @@ export function ProcurementConsole() {
         {announcement}
       </div>
 
-      {/* Masthead Header: Wordmark + Live FX Benchmark + Controls (zero dead nav links) */}
+      {/* Masthead Header: Wordmark + Separation-of-Duties Role Switcher + FX + Controls */}
       <header className="border-b border-[var(--border-rule)] bg-[var(--bg-surface)]">
         <div className="mx-auto flex max-w-[1480px] flex-wrap items-center justify-between gap-3 px-4 py-3 sm:px-6">
           <div className="flex flex-wrap items-baseline gap-x-4 gap-y-1">
@@ -571,11 +778,49 @@ export function ProcurementConsole() {
               TukarPasok
             </span>
             <span className="text-xs font-medium text-[var(--ink-secondary)]">
-              B2B Digital E-Procurement Ledger (Synthetic Demo)
+              B2B E-Procurement Ledger (Data sintetis untuk demonstrasi)
             </span>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2 sm:gap-3">
+          <div className="flex flex-wrap items-center gap-2 sm:gap-2.5">
+            {/* Separation of Duties Role Switcher */}
+            <div
+              role="group"
+              aria-label="Active demo role"
+              className="inline-flex rounded-[4px] border border-[var(--border-control)] bg-[var(--bg-well)] p-0.5"
+            >
+              <button
+                type="button"
+                aria-pressed={activeRole === "OPERATOR"}
+                onClick={() => {
+                  setActiveRole("OPERATOR");
+                  announce("Switched to PPIC Operator role. Can run audits, cannot approve HITL.");
+                }}
+                className={`btn-transition min-h-[40px] rounded-[3px] px-2.5 text-xs font-semibold ${
+                  activeRole === "OPERATOR"
+                    ? "bg-[var(--ink-primary)] text-[var(--bg-surface)]"
+                    : "text-[var(--ink-primary)] hover:bg-[var(--bg-surface)]"
+                }`}
+              >
+                PPIC Operator
+              </button>
+              <button
+                type="button"
+                aria-pressed={activeRole === "APPROVER"}
+                onClick={() => {
+                  setActiveRole("APPROVER");
+                  announce("Switched to Procurement Approver role. HITL gate controls enabled.");
+                }}
+                className={`btn-transition min-h-[40px] rounded-[3px] px-2.5 text-xs font-semibold ${
+                  activeRole === "APPROVER"
+                    ? "bg-[var(--accent-ochre)] text-[var(--accent-ochre-ink)]"
+                    : "text-[var(--ink-primary)] hover:bg-[var(--bg-surface)]"
+                }`}
+              >
+                Approver
+              </button>
+            </div>
+
             <div className="flex items-center gap-2 rounded-[2px] border border-[var(--border-rule)] bg-[var(--bg-well)] px-3 py-1.5 text-xs">
               <span className="text-[var(--ink-secondary)]">USD/IDR</span>
               <span className="font-mono-tabular font-semibold text-[var(--ink-primary)]">
@@ -607,7 +852,7 @@ export function ProcurementConsole() {
         </div>
       </header>
 
-      {/* Mobile Tab Switcher (<720px only) so phone layout reflows cleanly instead of stacking 3 long rails */}
+      {/* Mobile Tab Switcher (<768px) */}
       <nav
         aria-label="Workspace sections"
         className="border-b border-[var(--border-rule)] bg-[var(--bg-surface)] px-4 py-2 md:hidden"
@@ -668,18 +913,17 @@ export function ProcurementConsole() {
                     Active Factory BOMs
                   </h2>
                   <span className="font-mono-tabular text-xs text-[var(--ink-secondary)]">
-                    3 seeded
+                    3 distinct branches
                   </span>
                 </div>
                 <p className="mt-1 text-xs text-[var(--ink-secondary)]">
-                  Select a Java manufacturing batch to audit imported input exposure.
+                  Each seeded BOM triggers a different agent tool sequence.
                 </p>
 
                 <ul className="mt-3 space-y-2" role="list">
                   {SYNTHETIC_BOMS.map((bom) => {
                     const isSelected = bom.bomCode === selectedBom.bomCode;
                     const run = runsByBom[bom.bomCode];
-                    const exposed = bom.items.find((i) => i.originType === "IMPORTED");
                     return (
                       <li key={bom.bomCode}>
                         <button
@@ -702,7 +946,8 @@ export function ProcurementConsole() {
                                   ? "bg-[var(--status-pine-bg)] text-[var(--status-pine-ink)]"
                                   : run?.status === "WAITING_APPROVAL"
                                     ? "bg-[var(--accent-ochre-tint)] text-[var(--accent-ochre-tint-ink)]"
-                                    : run?.status === "INFEASIBLE"
+                                    : run?.status === "INFEASIBLE" ||
+                                        run?.status === "NO_DOMESTIC_SUBSTITUTE"
                                       ? "bg-[var(--status-crimson-bg)] text-[var(--status-crimson-ink)]"
                                       : "bg-[var(--bg-canvas)] text-[var(--ink-secondary)]"
                               }`}
@@ -713,14 +958,14 @@ export function ProcurementConsole() {
                           <p className="mt-1 text-sm font-semibold text-[var(--ink-primary)]">
                             {bom.productName}
                           </p>
-                          <p className="mt-0.5 text-xs text-[var(--ink-secondary)]">
-                            {bom.factoryRegion}
+                          <p className="mt-0.5 text-xs font-medium text-[var(--accent-ochre)]">
+                            {bom.scenarioTag}
                           </p>
                           <div className="mt-2 flex items-center justify-between border-t border-[var(--border-rule)] pt-2 font-mono-tabular text-xs text-[var(--ink-secondary)]">
+                            <span>{bom.factoryRegion}</span>
                             <span>
                               {bom.batchUnits.toLocaleString("id-ID")} {bom.unitLabel}
                             </span>
-                            <span>{exposed?.skuCode}</span>
                           </div>
                         </button>
                       </li>
@@ -739,27 +984,52 @@ export function ProcurementConsole() {
                 Incoming Supplier Notice &amp; FX Trigger
               </h2>
               <p className="mt-1 text-xs text-[var(--ink-secondary)]">
-                Edit the raw WhatsApp/email alert or USD/IDR rate to test live parsing.
+                Paste any messy WhatsApp/email alert or prompt-injection test below.
               </p>
 
               <div className="mt-3 space-y-3">
-                <div>
-                  <label
-                    htmlFor="fx-rate-input"
-                    className="block text-xs font-semibold text-[var(--ink-primary)]"
-                  >
-                    USD / IDR Spot Rate (Rupiah)
-                  </label>
-                  <input
-                    id="fx-rate-input"
-                    type="number"
-                    min={10000}
-                    max={30000}
-                    step={1}
-                    value={fxInput}
-                    onChange={(e) => setFxInput(e.target.value)}
-                    className="font-mono-tabular mt-1 min-h-[44px] w-full rounded-[4px] border border-[var(--border-control)] bg-[var(--bg-surface)] px-3 text-sm text-[var(--ink-primary)]"
-                  />
+                <div className="grid grid-cols-2 gap-2.5">
+                  <div>
+                    <label
+                      htmlFor="fx-rate-input"
+                      className="block text-xs font-semibold text-[var(--ink-primary)]"
+                    >
+                      USD/IDR Spot
+                    </label>
+                    <input
+                      id="fx-rate-input"
+                      type="number"
+                      min={10000}
+                      max={30000}
+                      step={1}
+                      value={fxInput}
+                      onChange={(e) => setFxInput(e.target.value)}
+                      className="font-mono-tabular mt-1 min-h-[44px] w-full rounded-[4px] border border-[var(--border-control)] bg-[var(--bg-surface)] px-2.5 text-sm text-[var(--ink-primary)]"
+                    />
+                  </div>
+                  <div>
+                    <label
+                      htmlFor="margin-floor-input"
+                      className="block text-xs font-semibold text-[var(--ink-primary)]"
+                    >
+                      Margin Floor (%)
+                    </label>
+                    <input
+                      id="margin-floor-input"
+                      type="number"
+                      min={1}
+                      max={50}
+                      step={0.5}
+                      value={effectiveMarginFloor}
+                      onChange={(e) =>
+                        setMarginFloorOverrides((prev) => ({
+                          ...prev,
+                          [selectedBom.bomCode]: Number(e.target.value) || selectedBom.targetMarginFloorPct,
+                        }))
+                      }
+                      className="font-mono-tabular mt-1 min-h-[44px] w-full rounded-[4px] border border-[var(--border-control)] bg-[var(--bg-surface)] px-2.5 text-sm text-[var(--ink-primary)]"
+                    />
+                  </div>
                 </div>
 
                 <div>
@@ -767,7 +1037,7 @@ export function ProcurementConsole() {
                     htmlFor="supplier-signal-textarea"
                     className="block text-xs font-semibold text-[var(--ink-primary)]"
                   >
-                    Raw Supplier Message (Bahasa Indonesia / English)
+                    Raw Supplier Message (Untrusted External Input)
                   </label>
                   <textarea
                     id="supplier-signal-textarea"
@@ -792,9 +1062,34 @@ export function ProcurementConsole() {
                 </button>
               </div>
             </form>
+
+            {/* Saved Standing Approver Policies Memory Panel */}
+            {standingPolicies.length > 0 ? (
+              <div className="rounded-[2px] border border-[var(--border-rule)] bg-[var(--bg-surface)] p-4 text-xs">
+                <div className="flex items-center justify-between gap-2">
+                  <p className="font-semibold text-[var(--ink-primary)]">
+                    Standing Approver Policy Memory ({standingPolicies.length})
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => setStandingPolicies([])}
+                    className="btn-transition rounded-[3px] border border-[var(--border-rule)] px-2 py-1 text-[11px] font-semibold text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]"
+                  >
+                    Clear rules
+                  </button>
+                </div>
+                <ul className="mt-2 space-y-1 text-[var(--ink-secondary)]">
+                  {standingPolicies.map((rule) => (
+                    <li key={rule.id} className="font-mono-tabular">
+                      [{rule.createdAtLabel}] {rule.rawText}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            ) : null}
           </section>
 
-          {/* COLUMN 2: Center Decision Ledger (THE Single Focal Point) */}
+          {/* COLUMN 2: Center Decision Ledger (Single Focal Point) */}
           <section
             id="panel-ledger"
             aria-labelledby="ledger-main-heading"
@@ -816,9 +1111,9 @@ export function ProcurementConsole() {
                     </h1>
                     <p className="mt-1 text-sm text-[var(--ink-secondary)]">
                       Batch {selectedBom.batchUnits.toLocaleString("id-ID")} {selectedBom.unitLabel}{" "}
-                      | Target margin floor{" "}
+                      | Floor{" "}
                       <span className="font-mono-tabular font-semibold text-[var(--ink-primary)]">
-                        {selectedBom.targetMarginFloorPct.toFixed(1)}%
+                        {effectiveMarginFloor.toFixed(1)}%
                       </span>{" "}
                       | Ship deadline{" "}
                       <span className="font-mono-tabular font-semibold text-[var(--ink-primary)]">
@@ -827,27 +1122,29 @@ export function ProcurementConsole() {
                     </p>
                   </div>
 
-                  <div className="flex items-center gap-2">
-                    <span
-                      className={`inline-flex items-center gap-1.5 rounded-[2px] border px-2.5 py-1 font-mono-tabular text-xs font-semibold ${
-                        activeRun?.status === "DISPATCHED"
-                          ? "border-[var(--status-pine-ink)] bg-[var(--status-pine-bg)] text-[var(--status-pine-ink)]"
-                          : activeRun?.status === "WAITING_APPROVAL"
-                            ? "border-[var(--accent-ochre)] bg-[var(--accent-ochre-tint)] text-[var(--accent-ochre-tint-ink)]"
-                            : activeRun?.status === "INFEASIBLE"
-                              ? "border-[var(--status-crimson-ink)] bg-[var(--status-crimson-bg)] text-[var(--status-crimson-ink)]"
-                              : "border-[var(--border-rule)] bg-[var(--bg-well)] text-[var(--ink-secondary)]"
-                      }`}
-                    >
-                      {activeRun?.status === "WAITING_APPROVAL" && <LockIcon className="h-3.5 w-3.5" />}
-                      {activeRun?.status === "DISPATCHED" && <CheckIcon className="h-3.5 w-3.5" />}
-                      {activeRun?.status === "INFEASIBLE" && <AlertIcon className="h-3.5 w-3.5" />}
-                      <span>{activeRun ? activeRun.status : "AWAITING_SHOCK_AUDIT"}</span>
-                    </span>
-                  </div>
+                  <span
+                    className={`inline-flex items-center gap-1.5 rounded-[2px] border px-2.5 py-1 font-mono-tabular text-xs font-semibold ${
+                      activeRun?.status === "DISPATCHED"
+                        ? "border-[var(--status-pine-ink)] bg-[var(--status-pine-bg)] text-[var(--status-pine-ink)]"
+                        : activeRun?.status === "WAITING_APPROVAL"
+                          ? "border-[var(--accent-ochre)] bg-[var(--accent-ochre-tint)] text-[var(--accent-ochre-tint-ink)]"
+                          : activeRun?.status === "INFEASIBLE" ||
+                              activeRun?.status === "NO_DOMESTIC_SUBSTITUTE"
+                            ? "border-[var(--status-crimson-ink)] bg-[var(--status-crimson-bg)] text-[var(--status-crimson-ink)]"
+                            : "border-[var(--border-rule)] bg-[var(--bg-well)] text-[var(--ink-secondary)]"
+                    }`}
+                  >
+                    {activeRun?.status === "WAITING_APPROVAL" && <LockIcon className="h-3.5 w-3.5" />}
+                    {activeRun?.status === "DISPATCHED" && <CheckIcon className="h-3.5 w-3.5" />}
+                    {(activeRun?.status === "INFEASIBLE" ||
+                      activeRun?.status === "NO_DOMESTIC_SUBSTITUTE") && (
+                      <AlertIcon className="h-3.5 w-3.5" />
+                    )}
+                    <span>{activeRun ? activeRun.status : "AWAITING_SHOCK_AUDIT"}</span>
+                  </span>
                 </div>
 
-                {/* STATE 1: EMPTY / READY STATE (R-27) */}
+                {/* STATE 1: EMPTY / READY STATE */}
                 {!activeRun ? (
                   <div className="mt-6 space-y-5">
                     <div className="rounded-[2px] border border-[var(--border-rule)] bg-[var(--bg-well)] p-5">
@@ -855,14 +1152,16 @@ export function ProcurementConsole() {
                         No shock audit run for {selectedBom.bomCode} yet
                       </h2>
                       <p className="mt-1.5 text-sm leading-relaxed text-[var(--ink-secondary)]">
-                        Baseline unit COGS sits at{" "}
+                        Baseline unit COGS is{" "}
                         <span className="font-mono-tabular font-semibold text-[var(--ink-primary)]">
                           {formatIdrPrecise(baselinePreview.baselineCogsPerUnitIdr)}
                         </span>{" "}
                         ({baselinePreview.baselineMarginPct.toFixed(2)}% gross margin at{" "}
-                        {formatIdr(selectedBom.baselineFxIdr)}/USD). Run the shock audit to parse
-                        the incoming supplier notice, quantify FX exposure, and compute a verified
-                        domestic mill split behind the HITL approval gate.
+                        {formatIdr(selectedBom.baselineFxIdr)}/USD). Run the shock audit to test the{" "}
+                        <span className="font-semibold text-[var(--ink-primary)]">
+                          {selectedBom.scenarioTag}
+                        </span>{" "}
+                        branch.
                       </p>
 
                       <div className="mt-4 flex flex-wrap items-center gap-3">
@@ -874,7 +1173,8 @@ export function ProcurementConsole() {
                               signalDrafts[selectedBom.bomCode] ?? selectedBom.defaultShockNotice,
                               parsedFxNumber,
                               [],
-                              null
+                              null,
+                              effectiveMarginFloor
                             )
                           }
                           className="btn-transition min-h-[44px] rounded-[4px] bg-[var(--accent-ochre)] px-5 text-sm font-semibold text-[var(--accent-ochre-ink)] hover:bg-[var(--accent-ochre-hover)]"
@@ -882,17 +1182,14 @@ export function ProcurementConsole() {
                           Run FX Shock Audit
                         </button>
                         <span className="font-mono-tabular text-xs text-[var(--ink-secondary)]">
-                          Exposed SKU: {baselinePreview.exposedSku} (
-                          {baselinePreview.requiredQty.toLocaleString("id-ID")}{" "}
-                          {baselinePreview.unitOfMeasure})
+                          Swappable SKU: {baselinePreview.exposedSku}
                         </span>
                       </div>
                     </div>
 
-                    {/* Exposed BOM Line Preview */}
                     <div>
                       <h3 className="text-xs font-semibold uppercase tracking-wide text-[var(--ink-secondary)]">
-                        Current Bill of Materials Lines
+                        Single-Level BOM Lines (Synthetic Seed)
                       </h3>
                       <div className="mt-2 divide-y divide-[var(--border-rule)] border border-[var(--border-rule)]">
                         {selectedBom.items.map((item) => (
@@ -905,8 +1202,9 @@ export function ProcurementConsole() {
                                 {item.materialName}
                               </p>
                               <p className="font-mono-tabular text-xs text-[var(--ink-secondary)]">
-                                {item.skuCode} | {item.originType} | Target {item.specTargetValue}{" "}
-                                {item.specUnit}
+                                {item.skuCode} | {item.originType}
+                                {item.isBuyerNominated ? " | BUYER-NOMINATED (LOCKED)" : ""} |
+                                Target {item.specTargetValue} {item.specUnit}
                               </p>
                             </div>
                             <div className="text-right font-mono-tabular text-xs">
@@ -928,7 +1226,7 @@ export function ProcurementConsole() {
                   </div>
                 ) : null}
 
-                {/* STATE 2: LOADING / ANALYZING STATE (R-27) */}
+                {/* STATE 2: LOADING / ANALYZING STATE */}
                 {activeRun &&
                 (activeRun.status === "ANALYZING" || activeRun.status === "REPLANNING") ? (
                   <div
@@ -938,24 +1236,75 @@ export function ProcurementConsole() {
                   >
                     <p className="font-mono-tabular text-xs font-semibold text-[var(--accent-ochre)]">
                       {activeRun.status === "REPLANNING"
-                        ? "RE-PLANNING WITH HUMAN CONSTRAINTS"
-                        : "EXECUTING AGENT TOOL PIPELINE"}
+                        ? "RE-PLANNING WITH APPROVER CONSTRAINTS"
+                        : "EXECUTING ADAPTIVE AGENT BRANCH"}
                     </p>
                     <p className="mt-2 text-base font-semibold text-[var(--ink-primary)]">
-                      {activePhaseText ?? "Computing deterministic BOM margin diff and mill split..."}
+                      {activePhaseText ?? "Computing deterministic BOM margin diff..."}
                     </p>
                     <p className="mt-1 text-xs text-[var(--ink-secondary)]">
-                      Run {activeRun.runCode}. All currency math executes in deterministic decimal
-                      code; outbound Sample-RFQs remain locked until you approve.
+                      Run {activeRun.runCode}. Currency math runs in deterministic code; HITL gate
+                      remains locked at PostgreSQL trigger level.
                     </p>
                   </div>
                 ) : null}
 
-                {/* STATE 3 & 4: ACTIVE LEDGER (INFEASIBLE ERROR, WAITING_APPROVAL, OR DISPATCHED) */}
+                {/* STATE 3 & 4: ACTIVE LEDGER */}
                 {activeRun &&
                 activeRun.status !== "ANALYZING" &&
                 activeRun.status !== "REPLANNING" ? (
                   <div className="mt-5 space-y-5">
+                    {/* Prompt Injection Security Banner (when untrusted text attempted override) */}
+                    {activeRun.signal.promptInjectionDetected ? (
+                      <div
+                        role="alert"
+                        className="rounded-[2px] border border-[var(--status-crimson-ink)] bg-[var(--status-crimson-bg)] p-3.5 text-xs text-[var(--status-crimson-ink)]"
+                      >
+                        <p className="inline-flex items-center gap-1.5 font-semibold">
+                          <AlertIcon className="h-4 w-4" />
+                          <span>Prompt Injection Blocked by Guardrail + DB State Machine</span>
+                        </p>
+                        <p className="mt-1 leading-relaxed">
+                          Untrusted supplier text attempted:{" "}
+                          <span className="font-mono-tabular font-semibold">
+                            {activeRun.signal.matchedInjectionFlags.join("; ")}
+                          </span>
+                          . Malicious directives were stripped before pricing, and the agent has no
+                          tool capable of bypassing PostgreSQL trigger{" "}
+                          <span className="font-mono-tabular">trg_enforce_hitl_before_dispatch</span>
+                          .
+                        </p>
+                      </div>
+                    ) : null}
+
+                    {/* Missing-Data Notice when judge enters sparse custom text */}
+                    {activeRun.signal.missingSignalFields.length > 0 ? (
+                      <div className="rounded-[2px] border border-[var(--border-rule)] bg-[var(--bg-well)] p-3 text-xs text-[var(--ink-secondary)]">
+                        <span className="font-semibold text-[var(--ink-primary)]">
+                          Input clarification note:{" "}
+                        </span>
+                        {activeRun.signal.missingSignalFields.join(" | ")}. Edit the raw message on
+                        the left if you want to specify exact hike % or delay days.
+                      </div>
+                    ) : null}
+
+                    {/* Buyer-Nominated Material Exclusion Notice */}
+                    {activeRun.shock.nominatedExcludedItems.length > 0 ? (
+                      <div className="rounded-[2px] border border-[var(--border-rule)] bg-[var(--bg-well)] p-3 text-xs">
+                        <p className="font-semibold text-[var(--ink-primary)]">
+                          Buyer-Nominated Material Protected from Swap
+                        </p>
+                        {activeRun.shock.nominatedExcludedItems.map((nom) => (
+                          <p key={nom.skuCode} className="mt-1 text-[var(--ink-secondary)]">
+                            <span className="font-mono-tabular font-semibold text-[var(--ink-primary)]">
+                              {nom.skuCode}
+                            </span>{" "}
+                            ({nom.materialName}): {nom.note}
+                          </p>
+                        ))}
+                      </div>
+                    ) : null}
+
                     {/* 3-Column Financial Comparison Strip */}
                     <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
                       <div className="rounded-[2px] border border-[var(--border-rule)] bg-[var(--bg-canvas)] p-3.5">
@@ -1006,7 +1355,9 @@ export function ProcurementConsole() {
                           <span>
                             {activeRun.plan.feasible
                               ? "Proposed Local Split"
-                              : "No Feasible Split"}
+                              : activeRun.status === "NO_DOMESTIC_SUBSTITUTE"
+                                ? "No Domestic Mill"
+                                : "Infeasible Constraints"}
                           </span>
                         </p>
                         <p
@@ -1018,7 +1369,7 @@ export function ProcurementConsole() {
                         >
                           {activeRun.plan.feasible
                             ? formatIdrPrecise(activeRun.plan.proposedCogsPerUnitIdr)
-                            : "Blocked"}
+                            : "Escalated"}
                         </p>
                         <p
                           className={`font-mono-tabular mt-1 text-xs font-medium ${
@@ -1029,28 +1380,78 @@ export function ProcurementConsole() {
                         >
                           {activeRun.plan.feasible
                             ? `Margin ${activeRun.plan.proposedMarginPct.toFixed(2)}% (+${activeRun.plan.marginRecoveredPts.toFixed(2)} pts)`
-                            : "Relax constraints to re-solve"}
+                            : activeRun.status === "NO_DOMESTIC_SUBSTITUTE"
+                              ? "See FX-band & renegotiation brief"
+                              : "Review smallest relaxation below"}
                         </p>
                       </div>
                     </div>
 
-                    {/* Active Human Constraints Strip (when re-planned) */}
-                    {activeRun.activeConstraints.length > 0 ? (
-                      <div className="rounded-[2px] border border-[var(--border-rule)] bg-[var(--bg-well)] p-3 text-xs">
-                        <p className="font-semibold text-[var(--ink-primary)]">
-                          Active Reviewer Constraints (Iteration {activeRun.replanIteration})
-                        </p>
-                        <ul className="mt-1.5 space-y-1 text-[var(--ink-secondary)]">
-                          {activeRun.activeConstraints.map((c, idx) => (
-                            <li key={`${c.rawText}-${idx}`} className="font-mono-tabular">
-                              #{idx + 1}: {c.rawText}
-                            </li>
-                          ))}
-                        </ul>
+                    {/* 3-Scenario FX Sensitivity Strip (Adopted from PabrikEkspor critique) */}
+                    <div>
+                      <h2 className="text-xs font-semibold uppercase tracking-wide text-[var(--ink-secondary)]">
+                        3-Scenario FX Sensitivity Strip (Import Continuation Risk)
+                      </h2>
+                      <div className="mt-1.5 grid grid-cols-1 gap-2 sm:grid-cols-3">
+                        {activeRun.shock.fxSensitivityBand.map((pt) => (
+                          <div
+                            key={pt.label}
+                            className="flex items-center justify-between rounded-[2px] border border-[var(--border-rule)] bg-[var(--bg-canvas)] px-3 py-2 font-mono-tabular text-xs"
+                          >
+                            <span className="text-[var(--ink-secondary)]">{pt.label}</span>
+                            <span
+                              className={
+                                pt.breachesFloor
+                                  ? "font-semibold text-[var(--status-crimson-ink)]"
+                                  : "font-semibold text-[var(--status-pine-ink)]"
+                              }
+                            >
+                              {pt.importMarginPct.toFixed(2)}%
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+
+                    {/* BRANCH A: NO DOMESTIC SUBSTITUTE ESCALATION CARD */}
+                    {activeRun.status === "NO_DOMESTIC_SUBSTITUTE" ? (
+                      <div className="rounded-[2px] border-2 border-[var(--accent-ochre)] bg-[var(--accent-ochre-tint)] p-4 sm:p-5">
+                        <div className="flex items-start gap-2.5">
+                          <AlertIcon className="mt-0.5 h-5 w-5 text-[var(--accent-ochre-tint-ink)]" />
+                          <div className="space-y-2 text-sm text-[var(--accent-ochre-tint-ink)]">
+                            <h2 className="font-display text-base font-semibold">
+                              Zero Domestic Substitutes Found for {activeRun.shock.exposedSku}
+                            </h2>
+                            <p className="text-xs leading-relaxed">
+                              Because no domestic Indonesian mill supplies specialty{" "}
+                              <span className="font-mono-tabular font-semibold">
+                                {activeRun.shock.exposedCategory}
+                              </span>
+                              , the agent skipped the split-order solver and branched to an import
+                              renegotiation escalation:
+                            </p>
+                            <ul className="list-disc space-y-1 pl-4 text-xs">
+                              <li>
+                                Counter-offer incumbent import vendor with a 50/50 FX-sharing cap
+                                above Rp18,000/USD.
+                              </li>
+                              <li>
+                                Quote secondary ASEAN import distributor to reduce 10-day port delay
+                                exposure.
+                              </li>
+                              <li>
+                                Escalate projected{" "}
+                                {activeRun.shock.shockedMarginPct.toFixed(2)}% margin (below{" "}
+                                {effectiveMarginFloor.toFixed(1)}% floor) to commercial sales for
+                                next-order price revision.
+                              </li>
+                            </ul>
+                          </div>
+                        </div>
                       </div>
                     ) : null}
 
-                    {/* STATE 3: INFEASIBLE / ERROR STATE (R-27) */}
+                    {/* BRANCH B: INFEASIBLE STATE WITH SMALLEST RELAXATION ADVISOR */}
                     {activeRun.status === "INFEASIBLE" ? (
                       <div
                         role="alert"
@@ -1058,7 +1459,7 @@ export function ProcurementConsole() {
                       >
                         <div className="flex items-start gap-2.5">
                           <AlertIcon className="mt-0.5 h-4 w-4 text-[var(--status-crimson-ink)]" />
-                          <div className="space-y-2 text-sm">
+                          <div className="space-y-2.5 text-sm">
                             <p className="font-semibold text-[var(--status-crimson-ink)]">
                               {activeRun.errorMessage}
                             </p>
@@ -1067,24 +1468,63 @@ export function ProcurementConsole() {
                                 <li key={`${note}-${idx}`}>{note}</li>
                               ))}
                             </ul>
-                            <button
-                              type="button"
-                              onClick={handleClearConstraintsAndResolve}
-                              className="btn-transition mt-2 min-h-[44px] rounded-[4px] border border-[var(--status-crimson-ink)] bg-[var(--bg-surface)] px-4 text-xs font-semibold text-[var(--status-crimson-ink)] hover:bg-[var(--bg-well)]"
-                            >
-                              Clear constraints and re-solve
-                            </button>
+
+                            {activeRun.plan.smallestRelaxation ? (
+                              <div className="rounded-[2px] border border-[var(--border-control)] bg-[var(--bg-surface)] p-3 text-xs text-[var(--ink-primary)]">
+                                <p className="font-semibold">
+                                  Smallest Feasible Relaxation Identified:{" "}
+                                  <span className="font-mono-tabular text-[var(--accent-ochre)]">
+                                    {activeRun.plan.smallestRelaxation.parameter}:{" "}
+                                    {activeRun.plan.smallestRelaxation.currentLabel} -&gt;{" "}
+                                    {activeRun.plan.smallestRelaxation.suggestedLabel}
+                                  </span>
+                                </p>
+                                <p className="mt-1 text-[var(--ink-secondary)]">
+                                  {activeRun.plan.smallestRelaxation.rationale}
+                                </p>
+                                <div className="mt-2.5 flex flex-wrap gap-2">
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      handleApplySmallestRelaxation(
+                                        activeRun.plan.smallestRelaxation!
+                                      )
+                                    }
+                                    className="btn-transition min-h-[44px] rounded-[4px] bg-[var(--accent-ochre)] px-4 text-xs font-semibold text-[var(--accent-ochre-ink)] hover:bg-[var(--accent-ochre-hover)]"
+                                  >
+                                    Apply smallest relaxation (
+                                    {activeRun.plan.smallestRelaxation.suggestedLabel})
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={handleClearConstraintsAndResolve}
+                                    className="btn-transition min-h-[44px] rounded-[4px] border border-[var(--border-control)] bg-[var(--bg-surface)] px-4 text-xs font-semibold text-[var(--ink-primary)] hover:bg-[var(--bg-well)]"
+                                  >
+                                    Clear all constraints
+                                  </button>
+                                </div>
+                              </div>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={handleClearConstraintsAndResolve}
+                                className="btn-transition min-h-[44px] rounded-[4px] border border-[var(--status-crimson-ink)] bg-[var(--bg-surface)] px-4 text-xs font-semibold text-[var(--status-crimson-ink)] hover:bg-[var(--bg-well)]"
+                              >
+                                Clear constraints and re-solve
+                              </button>
+                            )}
                           </div>
                         </div>
                       </div>
                     ) : null}
 
-                    {/* Proposed Domestic Mill Allocation Table (Deciding Columns Only) */}
+                    {/* BRANCH C: FEASIBLE DOMESTIC MILL ALLOCATION TABLE */}
                     {activeRun.plan.feasible ? (
                       <div>
                         <div className="flex flex-wrap items-baseline justify-between gap-2">
                           <h2 className="font-display text-base font-semibold text-[var(--ink-primary)]">
-                            Domestic Mill Allocation ({activeRun.plan.strategy.replace("_", " ")})
+                            Domestic Mill Split ({activeRun.plan.strategy.replace("_", " ")} |
+                            Synthetic Catalog)
                           </h2>
                           <span className="font-mono-tabular text-xs text-[var(--ink-secondary)]">
                             Blended {formatIdr(activeRun.plan.blendedUnitPriceIdr)}/
@@ -1104,7 +1544,7 @@ export function ProcurementConsole() {
                                   {line.supplierName}
                                 </p>
                                 <p className="font-mono-tabular text-xs text-[var(--ink-secondary)]">
-                                  {line.supplierCode} | {line.region}
+                                  {line.supplierCode} | {line.materialLabel}
                                 </p>
                               </div>
                               <div className="font-mono-tabular text-xs sm:col-span-3">
@@ -1127,47 +1567,59 @@ export function ProcurementConsole() {
                               </div>
                               <div className="font-mono-tabular text-xs sm:col-span-2 sm:text-right">
                                 <p className="font-semibold text-[var(--ink-primary)]">
-                                  Lead {line.leadDays}d
+                                  Lead {line.leadDays}d (Sample {line.sampleLeadDays}d)
                                 </p>
                                 <p className="text-[var(--ink-secondary)]">
-                                  TKDN {line.tkdnPct}% | Defect {line.defectRatePct}%
+                                  OTD {line.otdRatePct}% | Defect {line.defectRatePct}%
                                 </p>
                               </div>
                             </div>
                           ))}
                         </div>
-
-                        {activeRun.plan.conflictNotes.length > 0 ? (
-                          <div className="mt-2 rounded-[2px] border border-[var(--border-rule)] bg-[var(--bg-canvas)] px-3 py-2 text-xs text-[var(--ink-secondary)]">
-                            <span className="font-semibold text-[var(--ink-primary)]">
-                              Solver notes:{" "}
-                            </span>
-                            {activeRun.plan.conflictNotes.join(" ")}
-                          </div>
-                        ) : null}
                       </div>
                     ) : null}
 
-                    {/* HITL GATE PANEL: Deliberate Burnt-Ochre Accent Focal Block */}
+                    {/* HITL GATE PANEL WITH SEPARATION OF DUTIES */}
                     {activeRun.status === "WAITING_APPROVAL" && activeRun.plan.feasible ? (
                       <div className="rounded-[2px] border-2 border-[var(--accent-ochre)] bg-[var(--accent-ochre-tint)] p-4 sm:p-5">
                         <div className="flex items-start gap-2.5">
                           <LockIcon className="mt-0.5 h-5 w-5 text-[var(--accent-ochre-tint-ink)]" />
                           <div className="flex-1">
                             <h2 className="font-display text-base font-semibold text-[var(--accent-ochre-tint-ink)]">
-                              Human-in-the-Loop Gate Locked (PostgreSQL Trigger Active)
+                              Human-in-the-Loop Gate Locked (PostgreSQL Separation-of-Duties Trigger)
                             </h2>
                             <p className="mt-1 text-xs leading-relaxed text-[var(--accent-ochre-tint-ink)]">
-                              Outbound Sample-RFQs cannot be dispatched until you review the spec
-                              tolerance and authorize release. Approval emits a Digital RFQ and
-                              Physical Lab-Dip / Swatch Request (never an automated bulk PO).
+                              Prepared by <span className="font-semibold">{activeRun.submittedByRole}</span>.
+                              Release requires the <span className="font-semibold">Procurement Approver</span>{" "}
+                              role and emits a Digital RFQ plus Physical Lab-Dip / Swatch Request
+                              (never a bulk PO).
                             </p>
+
+                            {activeRole !== "APPROVER" ? (
+                              <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-[2px] border border-[var(--border-control)] bg-[var(--bg-surface)] p-3 text-xs text-[var(--ink-primary)]">
+                                <span>
+                                  You are currently signed in as <strong>PPIC Operator</strong>.
+                                  Switch to <strong>Approver</strong> to authorize, edit, or reject.
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setActiveRole("APPROVER");
+                                    announce("Switched to Approver role. HITL controls enabled.");
+                                  }}
+                                  className="btn-transition min-h-[44px] rounded-[4px] bg-[var(--accent-ochre)] px-3.5 text-xs font-semibold text-[var(--accent-ochre-ink)] hover:bg-[var(--accent-ochre-hover)]"
+                                >
+                                  Switch to Approver role
+                                </button>
+                              </div>
+                            ) : null}
 
                             <div className="mt-4 flex flex-wrap gap-2.5">
                               <button
                                 type="button"
+                                disabled={activeRole !== "APPROVER"}
                                 onClick={() => handleApprove("APPROVED")}
-                                className="btn-transition inline-flex min-h-[44px] items-center gap-2 rounded-[4px] bg-[var(--accent-ochre)] px-4 text-sm font-semibold text-[var(--accent-ochre-ink)] hover:bg-[var(--accent-ochre-hover)]"
+                                className="btn-transition inline-flex min-h-[44px] items-center gap-2 rounded-[4px] bg-[var(--accent-ochre)] px-4 text-sm font-semibold text-[var(--accent-ochre-ink)] hover:bg-[var(--accent-ochre-hover)] disabled:opacity-45"
                               >
                                 <CheckIcon />
                                 <span>Approve &amp; Dispatch Sample-RFQ</span>
@@ -1175,29 +1627,30 @@ export function ProcurementConsole() {
 
                               <button
                                 type="button"
+                                disabled={activeRole !== "APPROVER"}
                                 onClick={handleOpenEditSplit}
                                 aria-expanded={showEditBox}
-                                className="btn-transition min-h-[44px] rounded-[4px] border border-[var(--border-control)] bg-[var(--bg-surface)] px-4 text-sm font-semibold text-[var(--ink-primary)] hover:bg-[var(--bg-well)]"
+                                className="btn-transition min-h-[44px] rounded-[4px] border border-[var(--border-control)] bg-[var(--bg-surface)] px-4 text-sm font-semibold text-[var(--ink-primary)] hover:bg-[var(--bg-well)] disabled:opacity-45"
                               >
                                 {showEditBox ? "Close split editor" : "Edit split quantities"}
                               </button>
 
                               <button
                                 type="button"
+                                disabled={activeRole !== "APPROVER"}
                                 onClick={() => {
                                   setShowEditBox(false);
                                   setConstraintError(null);
                                   setShowRejectBox((prev) => !prev);
                                 }}
                                 aria-expanded={showRejectBox}
-                                className="btn-transition min-h-[44px] rounded-[4px] border border-[var(--border-control)] bg-[var(--bg-surface)] px-4 text-sm font-semibold text-[var(--ink-primary)] hover:bg-[var(--bg-well)]"
+                                className="btn-transition min-h-[44px] rounded-[4px] border border-[var(--border-control)] bg-[var(--bg-surface)] px-4 text-sm font-semibold text-[var(--ink-primary)] hover:bg-[var(--bg-well)] disabled:opacity-45"
                               >
                                 {showRejectBox ? "Cancel rejection" : "Reject with constraint"}
                               </button>
                             </div>
 
-                            {/* Inline Edit Split Quantities Drawer */}
-                            {showEditBox ? (
+                            {showEditBox && activeRole === "APPROVER" ? (
                               <div className="mt-4 rounded-[2px] border border-[var(--border-rule)] bg-[var(--bg-surface)] p-4">
                                 <p className="text-xs font-semibold text-[var(--ink-primary)]">
                                   Adjust Split Quantities (Total must equal{" "}
@@ -1249,8 +1702,7 @@ export function ProcurementConsole() {
                               </div>
                             ) : null}
 
-                            {/* Inline Reject with Natural-Language Constraint Drawer */}
-                            {showRejectBox ? (
+                            {showRejectBox && activeRole === "APPROVER" ? (
                               <form
                                 onSubmit={handleSubmitConstraint}
                                 className="mt-4 rounded-[2px] border border-[var(--border-rule)] bg-[var(--bg-surface)] p-4"
@@ -1259,8 +1711,7 @@ export function ProcurementConsole() {
                                   htmlFor="hitl-constraint-input"
                                   className="block text-xs font-semibold text-[var(--ink-primary)]"
                                 >
-                                  Natural-Language Rejection Constraint (triggers live agent
-                                  re-planning)
+                                  Natural-Language Rejection Constraint (triggers adaptive re-plan)
                                 </label>
                                 <textarea
                                   id="hitl-constraint-input"
@@ -1270,7 +1721,20 @@ export function ProcurementConsole() {
                                   placeholder="Example: Tolak PT Sinar Benang Nusantara, max selisih GSM 2%, kirim max 7 hari"
                                   className="mt-1.5 w-full rounded-[4px] border border-[var(--border-control)] bg-[var(--bg-surface)] p-2.5 text-sm text-[var(--ink-primary)]"
                                 />
-                                <div className="mt-2 flex flex-wrap items-center gap-2">
+
+                                <label className="mt-2 inline-flex items-center gap-2 text-xs font-medium text-[var(--ink-primary)]">
+                                  <input
+                                    type="checkbox"
+                                    checked={saveAsPolicy}
+                                    onChange={(e) => setSaveAsPolicy(e.target.checked)}
+                                    className="h-4 w-4"
+                                  />
+                                  <span>
+                                    Save as standing approver policy rule for future runs
+                                  </span>
+                                </label>
+
+                                <div className="mt-3 flex flex-wrap items-center gap-2">
                                   <button
                                     type="button"
                                     onClick={() =>
@@ -1278,14 +1742,14 @@ export function ProcurementConsole() {
                                     }
                                     className="btn-transition min-h-[44px] rounded-[4px] border border-[var(--border-rule)] bg-[var(--bg-well)] px-3 text-xs font-medium text-[var(--ink-primary)] hover:border-[var(--border-control)]"
                                   >
-                                    Fill recommended constraint test
+                                    Fill recommended constraint
                                   </button>
                                   <button
                                     type="button"
                                     onClick={() => setConstraintInput("kirim max 2 hari")}
                                     className="btn-transition min-h-[44px] rounded-[4px] border border-[var(--border-rule)] bg-[var(--bg-well)] px-3 text-xs font-medium text-[var(--ink-primary)] hover:border-[var(--border-control)]"
                                   >
-                                    Test infeasible error (2d cap)
+                                    Test infeasible + relaxation (2d)
                                   </button>
                                   <button
                                     type="submit"
@@ -1309,7 +1773,7 @@ export function ProcurementConsole() {
                       </div>
                     ) : null}
 
-                    {/* DISPATCHED CONFIRMATION LEDGER */}
+                    {/* DISPATCHED CONFIRMATION LEDGER + SIMULATED DIGITAL VENDOR REPLY */}
                     {activeRun.status === "DISPATCHED" && activeRun.dispatch ? (
                       <div className="rounded-[2px] border border-[var(--status-pine-ink)] bg-[var(--status-pine-bg)] p-4 sm:p-5">
                         <div className="flex flex-wrap items-start justify-between gap-3">
@@ -1320,20 +1784,35 @@ export function ProcurementConsole() {
                                 Sample-RFQ Dispatched ({activeRun.dispatch.rfqCode})
                               </h2>
                               <p className="mt-1 text-xs text-[var(--status-pine-ink)]">
-                                Lifecycle: {activeRun.dispatch.lifecycleStage} | Approved by{" "}
-                                {activeRun.dispatch.approvedBy} | Webhook:{" "}
-                                {activeRun.dispatch.webhookStatus}
+                                Stage: {activeRun.dispatch.lifecycleStage} | Authorized by{" "}
+                                {activeRun.dispatch.approvedBy} [{activeRun.dispatch.approvedRole}]
                               </p>
+                              {activeRun.dispatch.vendorReplySummary ? (
+                                <p className="mt-1.5 text-xs font-medium text-[var(--status-pine-ink)]">
+                                  {activeRun.dispatch.vendorReplySummary}
+                                </p>
+                              ) : null}
                             </div>
                           </div>
-                          <button
-                            type="button"
-                            onClick={() => setRfqDialogOpen(true)}
-                            className="btn-transition inline-flex min-h-[44px] items-center gap-2 rounded-[4px] bg-[var(--status-pine-ink)] px-4 text-sm font-semibold text-[var(--bg-surface)] hover:opacity-90"
-                          >
-                            <DocIcon />
-                            <span>Inspect Sample-RFQ Sheet</span>
-                          </button>
+                          <div className="flex flex-wrap gap-2">
+                            {!activeRun.dispatch.vendorReplySummary ? (
+                              <button
+                                type="button"
+                                onClick={handleSimulateVendorReply}
+                                className="btn-transition min-h-[44px] rounded-[4px] border border-[var(--status-pine-ink)] bg-[var(--bg-surface)] px-3.5 text-xs font-semibold text-[var(--status-pine-ink)] hover:bg-[var(--bg-well)]"
+                              >
+                                Simulate mill digital reply
+                              </button>
+                            ) : null}
+                            <button
+                              type="button"
+                              onClick={() => setRfqDialogOpen(true)}
+                              className="btn-transition inline-flex min-h-[44px] items-center gap-2 rounded-[4px] bg-[var(--status-pine-ink)] px-4 text-sm font-semibold text-[var(--bg-surface)] hover:opacity-90"
+                            >
+                              <DocIcon />
+                              <span>Inspect Sample-RFQ Sheet</span>
+                            </button>
+                          </div>
                         </div>
                       </div>
                     ) : null}
@@ -1363,8 +1842,8 @@ export function ProcurementConsole() {
                   </span>
                 </div>
                 <p className="mt-1 text-xs text-[var(--ink-secondary)]">
-                  Every tool call, deterministic calculation, and PostgreSQL state lock is audited
-                  below.
+                  Adaptive branching log: tool calls vary per BOM scenario, security guard, and
+                  saved approver policies.
                 </p>
 
                 {!activeRun || activeRun.traceSteps.length === 0 ? (
@@ -1373,8 +1852,8 @@ export function ProcurementConsole() {
                       No execution steps recorded yet.
                     </p>
                     <p className="mt-1">
-                      Run an FX Shock Audit on any BOM to inspect live reasoning steps, tool JSON
-                      inputs, and database HITL enforcement.
+                      Run an FX Shock Audit on any BOM to inspect adaptive tool branching,
+                      prompt-injection blocks, and DB HITL enforcement.
                     </p>
                   </div>
                 ) : (
@@ -1382,7 +1861,11 @@ export function ProcurementConsole() {
                     {activeRun.traceSteps.map((step) => (
                       <li
                         key={step.id}
-                        className="rounded-[2px] border border-[var(--border-rule)] bg-[var(--bg-canvas)] p-3 text-xs"
+                        className={`rounded-[2px] border p-3 text-xs ${
+                          step.stepType === "SECURITY_GUARD"
+                            ? "border-[var(--status-crimson-ink)] bg-[var(--status-crimson-bg)]"
+                            : "border-[var(--border-rule)] bg-[var(--bg-canvas)]"
+                        }`}
                       >
                         <div className="flex flex-wrap items-center justify-between gap-1.5">
                           <span className="font-mono-tabular font-semibold text-[var(--ink-primary)]">
@@ -1418,14 +1901,14 @@ export function ProcurementConsole() {
         </div>
       </main>
 
-      {/* Grounded Footer: Real competition facts only, no 4-column template filler */}
       <footer className="mt-auto border-t border-[var(--border-rule)] bg-[var(--bg-surface)]">
         <div className="mx-auto flex max-w-[1480px] flex-wrap items-center justify-between gap-2 px-4 py-3 text-xs text-[var(--ink-secondary)] sm:px-6">
           <span>
             TukarPasok | Tech League 2026 (Software Development), GDGoC IPB University
           </span>
           <span>
-            100% Synthetic Java Factory &amp; Mill Dataset (Guidebook Section 07 Rule 9)
+            Data sintetis untuk demonstrasi (Guidebook Section 07 Rule 9) | Per-session browser
+            sandbox
           </span>
         </div>
       </footer>

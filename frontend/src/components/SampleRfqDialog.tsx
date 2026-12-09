@@ -42,7 +42,6 @@ export function SampleRfqDialog({ open, bom, run, onClose }: SampleRfqDialogProp
     };
     dialog.addEventListener("close", handleClose);
 
-    // Fallback click-outside light dismiss when browser lacks <dialog closedby="any">.
     let pressedOutside = false;
     const isOutside = (e: PointerEvent) => {
       const r = dialog.getBoundingClientRect();
@@ -87,10 +86,12 @@ export function SampleRfqDialog({ open, bom, run, onClose }: SampleRfqDialogProp
         factory: bom.factoryName,
         lifecycle_stage: dispatch.lifecycleStage,
         approved_by: dispatch.approvedBy,
+        approved_role: dispatch.approvedRole,
         approved_at: dispatch.approvedAt,
         fx_rate_idr: run.signal.fxRateIdr,
         proposed_margin_pct: run.plan.proposedMarginPct,
         vendors: dispatch.vendorPayloads,
+        vendor_reply: dispatch.vendorReplySummary,
       },
       null,
       2
@@ -141,14 +142,16 @@ export function SampleRfqDialog({ open, bom, run, onClose }: SampleRfqDialogProp
           <div className="space-y-5 overflow-y-auto px-5 py-5 text-sm">
             <div className="grid grid-cols-1 gap-3 border border-[var(--border-rule)] bg-[var(--bg-well)] p-4 sm:grid-cols-2">
               <div>
-                <p className="text-xs text-[var(--ink-secondary)]">Factory (Synthetic)</p>
+                <p className="text-xs text-[var(--ink-secondary)]">Factory (Synthetic Data)</p>
                 <p className="mt-0.5 font-semibold text-[var(--ink-primary)]">{bom.factoryName}</p>
                 <p className="text-xs text-[var(--ink-secondary)]">{bom.factoryRegion}</p>
               </div>
               <div>
-                <p className="text-xs text-[var(--ink-secondary)]">HITL Authorization</p>
+                <p className="text-xs text-[var(--ink-secondary)]">
+                  Separation-of-Duties HITL Authorization
+                </p>
                 <p className="mt-0.5 font-semibold text-[var(--status-pine-ink)]">
-                  {dispatch.approvedBy} ({dispatch.decisionType})
+                  {dispatch.approvedBy} [{dispatch.approvedRole}] ({dispatch.decisionType})
                 </p>
                 <p className="font-mono-tabular text-xs text-[var(--ink-secondary)]">
                   Stage: {dispatch.lifecycleStage} | {dispatch.approvedAt}
@@ -194,7 +197,7 @@ export function SampleRfqDialog({ open, bom, run, onClose }: SampleRfqDialogProp
 
             <div>
               <h2 className="font-display text-base font-semibold text-[var(--ink-primary)]">
-                Dispatched Domestic Mill Sample-RFQs
+                Dispatched Domestic Mill Sample-RFQs (Synthetic Catalog)
               </h2>
               <div className="mt-2 space-y-2">
                 {run.plan.allocations.map((line) => (
@@ -205,9 +208,9 @@ export function SampleRfqDialog({ open, bom, run, onClose }: SampleRfqDialogProp
                     <div>
                       <p className="font-semibold text-[var(--ink-primary)]">{line.supplierName}</p>
                       <p className="font-mono-tabular text-xs text-[var(--ink-secondary)]">
-                        {line.supplierCode} | {line.region} | Spec {line.specValue} {line.specUnit}{" "}
-                        ({line.specDeltaPct >= 0 ? "+" : ""}
-                        {line.specDeltaPct.toFixed(2)}%) | TKDN {line.tkdnPct}%
+                        {line.supplierCode} | {line.materialLabel} | Spec {line.specValue}{" "}
+                        {line.specUnit} ({line.specDeltaPct >= 0 ? "+" : ""}
+                        {line.specDeltaPct.toFixed(2)}%) | OTD {line.otdRatePct}%
                       </p>
                     </div>
                     <div className="text-right">
@@ -223,6 +226,13 @@ export function SampleRfqDialog({ open, bom, run, onClose }: SampleRfqDialogProp
                 ))}
               </div>
             </div>
+
+            {dispatch.vendorReplySummary ? (
+              <div className="border border-[var(--status-pine-ink)] bg-[var(--status-pine-bg)] p-3.5 text-xs text-[var(--status-pine-ink)]">
+                <p className="font-semibold">Digital Mill Reply Received</p>
+                <p className="mt-1">{dispatch.vendorReplySummary}</p>
+              </div>
+            ) : null}
 
             <div className="border border-[var(--border-rule)] bg-[var(--bg-well)] p-3.5">
               <p className="font-semibold text-[var(--ink-primary)]">

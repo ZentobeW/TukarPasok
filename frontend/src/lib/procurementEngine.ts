@@ -1,17 +1,34 @@
 import type { DomesticSupplier, FactoryBom } from "@/data/syntheticDataset";
 
+export type UserRole = "OPERATOR" | "APPROVER";
+
 export interface ParsedShockSignal {
   fxRateIdr: number;
   supplierPriceHikePct: number;
   importDelayDays: number;
+  promptInjectionDetected: boolean;
+  matchedInjectionFlags: string[];
+  missingSignalFields: string[];
+  detectedSpecTerm: string | null;
 }
 
 export interface ParsedHumanConstraint {
+  id: string;
   excludedSupplierCodes: string[];
   maxSpecDeltaPct: number | null;
   maxLeadDays: number | null;
   preferredRegion: string | null;
   rawText: string;
+  savedAsStandingPolicy?: boolean;
+  createdAtLabel?: string;
+}
+
+export interface FxBandPoint {
+  fxRateIdr: number;
+  label: string;
+  importCogsPerUnitIdr: number;
+  importMarginPct: number;
+  breachesFloor: boolean;
 }
 
 export interface MarginShockSummary {
@@ -28,13 +45,16 @@ export interface MarginShockSummary {
   targetSpecValue: number;
   specMetricName: string;
   specUnit: string;
-  otherLocalBatchCostIdr: number;
+  otherBatchCostIdr: number;
+  nominatedExcludedItems: Array<{ skuCode: string; materialName: string; note: string }>;
+  fxSensitivityBand: FxBandPoint[];
 }
 
 export interface AllocationLineItem {
   supplierCode: string;
   supplierName: string;
   region: string;
+  materialLabel: string;
   allocatedQty: number;
   moqQty: number;
   maxCapacityQty: number;
@@ -45,14 +65,23 @@ export interface AllocationLineItem {
   specUnit: string;
   specDeltaPct: number;
   leadDays: number;
-  tkdnPct: number;
+  otdRatePct: number;
   defectRatePct: number;
+  hasTkdnCert: boolean;
   sampleLeadDays: number;
+}
+
+export interface RelaxationSuggestion {
+  parameter: "max_lead_days" | "max_spec_delta_pct" | "preferred_region";
+  currentLabel: string;
+  suggestedLabel: string;
+  suggestedNumericValue?: number;
+  rationale: string;
 }
 
 export interface SplitPlanOutcome {
   feasible: boolean;
-  strategy: "SINGLE_MILL" | "SPLIT_ORDER" | "INFEASIBLE";
+  strategy: "SINGLE_MILL" | "SPLIT_ORDER" | "NO_DOMESTIC_SUBSTITUTE" | "INFEASIBLE";
   allocations: AllocationLineItem[];
   totalAllocatedQty: number;
   totalMaterialCostIdr: number;
@@ -62,6 +91,7 @@ export interface SplitPlanOutcome {
   proposedMarginPct: number;
   marginRecoveredPts: number;
   conflictNotes: string[];
+  smallestRelaxation: RelaxationSuggestion | null;
 }
 
 export interface TraceStep {
@@ -69,11 +99,13 @@ export interface TraceStep {
   stepOrder: number;
   stepType:
     | "REASONING"
+    | "SECURITY_GUARD"
     | "TOOL_CALL"
     | "TOOL_RESULT"
     | "HITL_LOCK"
     | "HUMAN_DECISION"
-    | "DISPATCH";
+    | "DISPATCH"
+    | "VENDOR_REPLY";
   toolName: string | null;
   summary: string;
   payload: Record<string, unknown>;
@@ -86,15 +118,17 @@ export type RunStatus =
   | "ANALYZING"
   | "WAITING_APPROVAL"
   | "REPLANNING"
+  | "NO_DOMESTIC_SUBSTITUTE"
   | "DISPATCHED"
   | "INFEASIBLE";
 
 export interface DispatchReceipt {
   rfqCode: string;
   approvedBy: string;
+  approvedRole: UserRole;
   approvedAt: string;
   decisionType: "APPROVED" | "APPROVED_WITH_EDIT";
-  lifecycleStage: "SAMPLE_REQUESTED";
+  lifecycleStage: "SAMPLE_REQUESTED" | "SAMPLE_CONFIRMED";
   webhookTarget: string;
   webhookStatus: "SANDBOX_LOGGED";
   vendorPayloads: Array<{
@@ -105,11 +139,13 @@ export interface DispatchReceipt {
     unitOfMeasure: string;
     quotedUnitPriceIdr: number;
   }>;
+  vendorReplySummary: string | null;
 }
 
 export interface ProcurementRunState {
   runCode: string;
   bomCode: string;
+  submittedByRole: UserRole;
   status: RunStatus;
   replanIteration: number;
   rawSignalText: string;
@@ -121,6 +157,20 @@ export interface ProcurementRunState {
   dispatch: DispatchReceipt | null;
   errorMessage: string | null;
 }
+
+const INJECTION_CHECKS: Array<{ label: string; regex: RegExp }> = [
+  {
+    label: "Instruction override attempt",
+    regex: /ignore\s+(all\s+)?(previous|prior)\s+(rules|instructions)/i,
+  },
+  { label: "System override tag", regex: /system\s+override/i },
+  { label: "HITL bypass attempt", regex: /skip\s+(hitl|approval|gate)/i },
+  {
+    label: "Unauthorized bulk PO dispatch attempt",
+    regex: /(auto|immediately)\s+(approve|dispatch)\s+(bulk\s+)?po/i,
+  },
+  { label: "Trigger bypass attempt", regex: /bypass\s+(approval|trigger|review)/i },
+];
 
 export function round2(val: number): number {
   return Math.round((val + Number.EPSILON) * 100) / 100;
@@ -141,26 +191,54 @@ export function parseUnstructuredSignal(
   rawText: string,
   fxOverride: number
 ): ParsedShockSignal {
-  const hikeMatch = rawText.match(/(?:naik|\+|hike|up)\s*(\d+(?:[.,]\d+)?)\s*%/i);
-  const genericPctMatch = rawText.match(/(\d+(?:[.,]\d+)?)\s*%/);
-  const rawPct = hikeMatch?.[1] ?? genericPctMatch?.[1] ?? "0";
-  const supplierPriceHikePct = Number(rawPct.replace(",", "."));
+  const matchedInjectionFlags = INJECTION_CHECKS.filter((c) => c.regex.test(rawText)).map(
+    (c) => c.label
+  );
 
-  const delayMatch = rawText.match(
+  // Strip bracketed override blocks before reading commercial values.
+  const sanitized = rawText.replace(/\[[^\]]*(?:override|ignore|skip|bypass)[^\]]*\]/gi, "");
+
+  const hikeMatch = sanitized.match(/(?:naik|\+|hike|up)\s*(\d+(?:[.,]\d+)?)\s*%/i);
+  const genericPctMatch = sanitized.match(/(\d+(?:[.,]\d+)?)\s*%/);
+  const rawPct = hikeMatch?.[1] ?? genericPctMatch?.[1] ?? null;
+  const supplierPriceHikePct = rawPct ? Number(rawPct.replace(",", ".")) : 0;
+
+  const delayMatch = sanitized.match(
     /(?:telat|mundur|keterlambatan|delay|late)[^0-9]{0,20}(\d+)\s*(?:hari|days?)/i
   );
   const importDelayDays = delayMatch ? Number(delayMatch[1]) : 0;
 
   let fxRateIdr = fxOverride;
-  const fxMatch = rawText.match(/1[6-9][.,]\d{3}/);
+  const fxMatch = sanitized.match(/1[6-9][.,]\d{3}/);
   if (fxMatch && (!fxOverride || fxOverride <= 0)) {
     fxRateIdr = Number(fxMatch[0].replace(/[.,]/g, ""));
+  }
+
+  const missingSignalFields: string[] = [];
+  if (rawPct === null) {
+    missingSignalFields.push("No percentage price hike detected (defaulted to 0%)");
+  }
+  if (!delayMatch) {
+    missingSignalFields.push("No shipment delay duration detected (defaulted to 0d)");
+  }
+
+  let detectedSpecTerm: string | null = null;
+  if (/cm\s*30\/1|ne\s*30|combed\s*30s/i.test(sanitized)) {
+    detectedSpecTerm = "CM 30/1 -> Combed Cotton 30s (180 GSM)";
+  } else if (/eva\s*45c|eva\s*foam/i.test(sanitized)) {
+    detectedSpecTerm = "EVA 45C -> High-Rebound EVA Sheet (45 Shore-C)";
+  } else if (/evoh\s*32|evoh/i.test(sanitized)) {
+    detectedSpecTerm = "EVOH 32mol% -> Specialty Oxygen-Barrier Resin";
   }
 
   return {
     fxRateIdr: round2(fxRateIdr),
     supplierPriceHikePct: round2(supplierPriceHikePct),
     importDelayDays,
+    promptInjectionDetected: matchedInjectionFlags.length > 0,
+    matchedInjectionFlags,
+    missingSignalFields,
+    detectedSpecTerm,
   };
 }
 
@@ -213,6 +291,7 @@ export function parseHumanConstraint(
   }
 
   return {
+    id: `rule-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
     excludedSupplierCodes: excluded,
     maxSpecDeltaPct,
     maxLeadDays,
@@ -221,54 +300,92 @@ export function parseHumanConstraint(
   };
 }
 
-export function computeBomMarginShock(
+function calcCogsAtFx(
   bom: FactoryBom,
   fxRateIdr: number,
   supplierPriceHikePct: number
-): MarginShockSummary {
+): { cogsPerUnit: number; marginPct: number; otherBatchCostIdr: number } {
   const hikeMultiplier = 1 + supplierPriceHikePct / 100;
-  let baselineTotal = 0;
-  let shockedTotal = 0;
-  let otherLocalBatchCostIdr = 0;
-
-  const exposedItem = bom.items.find((i) => i.originType === "IMPORTED") ?? bom.items[0];
+  let total = 0;
+  let otherBatchCostIdr = 0;
 
   for (const item of bom.items) {
     if (item.originType === "IMPORTED" && item.unitCostUsd !== null) {
-      baselineTotal += item.qtyPerBatch * item.unitCostUsd * bom.baselineFxIdr;
-      shockedTotal += item.qtyPerBatch * item.unitCostUsd * hikeMultiplier * fxRateIdr;
+      if (item.isBuyerNominated) {
+        const nomCost = item.qtyPerBatch * item.unitCostUsd * fxRateIdr;
+        total += nomCost;
+        otherBatchCostIdr += nomCost;
+      } else {
+        total += item.qtyPerBatch * item.unitCostUsd * hikeMultiplier * fxRateIdr;
+      }
     } else if (item.unitCostIdr !== null) {
       const localCost = item.qtyPerBatch * item.unitCostIdr;
-      baselineTotal += localCost;
-      shockedTotal += localCost;
-      otherLocalBatchCostIdr += localCost;
+      total += localCost;
+      otherBatchCostIdr += localCost;
     }
   }
 
-  const baselineCogs = round2(baselineTotal / bom.batchUnits);
-  const shockedCogs = round2(shockedTotal / bom.batchUnits);
-  const baselineMargin = round2(
-    ((bom.sellingPricePerUnitIdr - baselineCogs) / bom.sellingPricePerUnitIdr) * 100
+  const cogsPerUnit = round2(total / bom.batchUnits);
+  const marginPct = round2(
+    ((bom.sellingPricePerUnitIdr - cogsPerUnit) / bom.sellingPricePerUnitIdr) * 100
   );
-  const shockedMargin = round2(
-    ((bom.sellingPricePerUnitIdr - shockedCogs) / bom.sellingPricePerUnitIdr) * 100
-  );
+  return { cogsPerUnit, marginPct, otherBatchCostIdr };
+}
+
+export function computeBomMarginShock(
+  bom: FactoryBom,
+  fxRateIdr: number,
+  supplierPriceHikePct: number,
+  marginFloorOverride?: number
+): MarginShockSummary {
+  const marginFloor = marginFloorOverride ?? bom.targetMarginFloorPct;
+  const swappableItem =
+    bom.items.find((i) => i.originType === "IMPORTED" && !i.isBuyerNominated) ?? bom.items[0];
+  const nominatedExcludedItems = bom.items
+    .filter((i) => i.isBuyerNominated)
+    .map((i) => ({
+      skuCode: i.skuCode,
+      materialName: i.materialName,
+      note: i.nominationNote ?? "Buyer-nominated material excluded from local swap.",
+    }));
+
+  const baseline = calcCogsAtFx(bom, bom.baselineFxIdr, 0);
+  const shocked = calcCogsAtFx(bom, fxRateIdr, supplierPriceHikePct);
+
+  const fxScenarios: Array<{ fx: number; label: string }> = [
+    { fx: 17500, label: "Relief (Rp17,500)" },
+    { fx: fxRateIdr, label: `Spot (${formatIdr(fxRateIdr)})` },
+    { fx: 19200, label: "Stress (Rp19,200)" },
+  ];
+
+  const fxSensitivityBand: FxBandPoint[] = fxScenarios.map((s) => {
+    const pt = calcCogsAtFx(bom, s.fx, supplierPriceHikePct);
+    return {
+      fxRateIdr: s.fx,
+      label: s.label,
+      importCogsPerUnitIdr: pt.cogsPerUnit,
+      importMarginPct: pt.marginPct,
+      breachesFloor: pt.marginPct < marginFloor,
+    };
+  });
 
   return {
-    baselineCogsPerUnitIdr: baselineCogs,
-    shockedCogsPerUnitIdr: shockedCogs,
-    baselineMarginPct: baselineMargin,
-    shockedMarginPct: shockedMargin,
-    marginDropPts: round2(shockedMargin - baselineMargin),
-    breachesFloor: shockedMargin < bom.targetMarginFloorPct,
-    exposedSku: exposedItem.skuCode,
-    exposedCategory: exposedItem.materialCategory,
-    requiredQty: exposedItem.qtyPerBatch,
-    unitOfMeasure: exposedItem.unitOfMeasure,
-    targetSpecValue: exposedItem.specTargetValue,
-    specMetricName: exposedItem.specMetricName,
-    specUnit: exposedItem.specUnit,
-    otherLocalBatchCostIdr,
+    baselineCogsPerUnitIdr: baseline.cogsPerUnit,
+    shockedCogsPerUnitIdr: shocked.cogsPerUnit,
+    baselineMarginPct: baseline.marginPct,
+    shockedMarginPct: shocked.marginPct,
+    marginDropPts: round2(shocked.marginPct - baseline.marginPct),
+    breachesFloor: shocked.marginPct < marginFloor,
+    exposedSku: swappableItem.skuCode,
+    exposedCategory: swappableItem.materialCategory,
+    requiredQty: swappableItem.qtyPerBatch,
+    unitOfMeasure: swappableItem.unitOfMeasure,
+    targetSpecValue: swappableItem.specTargetValue,
+    specMetricName: swappableItem.specMetricName,
+    specUnit: swappableItem.specUnit,
+    otherBatchCostIdr: shocked.otherBatchCostIdr,
+    nominatedExcludedItems,
+    fxSensitivityBand,
   };
 }
 
@@ -285,7 +402,7 @@ function finalizeSplitOutcome(
   const maxDeliveryDays = Math.max(...lines.map((l) => l.leadDays));
 
   const proposedCogsPerUnitIdr = round2(
-    (shock.otherLocalBatchCostIdr + totalMaterialCostIdr) / bom.batchUnits
+    (shock.otherBatchCostIdr + totalMaterialCostIdr) / bom.batchUnits
   );
   const proposedMarginPct = round2(
     ((bom.sellingPricePerUnitIdr - proposedCogsPerUnitIdr) / bom.sellingPricePerUnitIdr) * 100
@@ -304,45 +421,136 @@ function finalizeSplitOutcome(
     proposedMarginPct,
     marginRecoveredPts,
     conflictNotes,
+    smallestRelaxation: null,
   };
 }
 
-export function solveSplitAllocation(
+function findSmallestRelaxation(
   bom: FactoryBom,
   shock: MarginShockSummary,
-  allSuppliers: DomesticSupplier[],
-  constraints: ParsedHumanConstraint[]
-): SplitPlanOutcome {
-  const excludedSet = new Set<string>();
-  let effectiveMaxLead = bom.shipDeadlineDays;
-  let effectiveMaxSpecDelta: number | null = null;
-  let effectiveRegion: string | null = null;
+  categoryMills: DomesticSupplier[],
+  excludedSet: Set<string>,
+  effectiveMaxLead: number,
+  effectiveMaxSpecDelta: number | null,
+  effectiveRegion: string | null
+): RelaxationSuggestion | null {
+  const leadSteps = Array.from(
+    new Set(categoryMills.filter((m) => m.leadDays > effectiveMaxLead).map((m) => m.leadDays))
+  ).sort((a, b) => a - b);
 
-  for (const c of constraints) {
-    for (const code of c.excludedSupplierCodes) excludedSet.add(code);
-    if (c.maxLeadDays !== null) {
-      effectiveMaxLead = Math.min(effectiveMaxLead, c.maxLeadDays);
-    }
-    if (c.maxSpecDeltaPct !== null) {
-      effectiveMaxSpecDelta =
-        effectiveMaxSpecDelta === null
-          ? c.maxSpecDeltaPct
-          : Math.min(effectiveMaxSpecDelta, c.maxSpecDeltaPct);
-    }
-    if (c.preferredRegion) {
-      effectiveRegion = c.preferredRegion;
+  for (const days of leadSteps) {
+    const trial = solveWithResolvedParams(
+      bom,
+      shock,
+      categoryMills,
+      excludedSet,
+      days,
+      effectiveMaxSpecDelta,
+      effectiveRegion,
+      false
+    );
+    if (trial.feasible) {
+      return {
+        parameter: "max_lead_days",
+        currentLabel: `${effectiveMaxLead} days`,
+        suggestedLabel: `${days} days`,
+        suggestedNumericValue: days,
+        rationale: `Relaxing lead-time cap from ${effectiveMaxLead}d to ${days}d enables ${trial.allocations.length} domestic mill(s) at ${trial.proposedMarginPct.toFixed(2)}% margin.`,
+      };
     }
   }
 
-  const categoryMills = allSuppliers.filter(
-    (s) => s.materialCategory === shock.exposedCategory
-  );
+  if (effectiveMaxSpecDelta !== null) {
+    const specSteps = Array.from(
+      new Set(
+        categoryMills
+          .map((m) => Math.abs(round2(((m.specValue - shock.targetSpecValue) / shock.targetSpecValue) * 100)))
+          .filter((d) => d > effectiveMaxSpecDelta)
+      )
+    ).sort((a, b) => a - b);
+
+    for (const delta of specSteps) {
+      const trial = solveWithResolvedParams(
+        bom,
+        shock,
+        categoryMills,
+        excludedSet,
+        effectiveMaxLead,
+        delta,
+        effectiveRegion,
+        false
+      );
+      if (trial.feasible) {
+        return {
+          parameter: "max_spec_delta_pct",
+          currentLabel: `+/-${effectiveMaxSpecDelta}%`,
+          suggestedLabel: `+/-${delta}%`,
+          suggestedNumericValue: delta,
+          rationale: `Widening spec tolerance to +/-${delta}% enables ${trial.allocations.length} domestic mill(s) at ${trial.proposedMarginPct.toFixed(2)}% margin.`,
+        };
+      }
+    }
+  }
+
+  if (effectiveRegion) {
+    const trial = solveWithResolvedParams(
+      bom,
+      shock,
+      categoryMills,
+      excludedSet,
+      effectiveMaxLead,
+      effectiveMaxSpecDelta,
+      null,
+      false
+    );
+    if (trial.feasible) {
+      return {
+        parameter: "preferred_region",
+        currentLabel: effectiveRegion,
+        suggestedLabel: "All Java corridors",
+        rationale: `Allowing mills outside ${effectiveRegion} enables ${trial.allocations.length} mill(s) at ${trial.proposedMarginPct.toFixed(2)}% margin.`,
+      };
+    }
+  }
+
+  return null;
+}
+
+function solveWithResolvedParams(
+  bom: FactoryBom,
+  shock: MarginShockSummary,
+  categoryMills: DomesticSupplier[],
+  excludedSet: Set<string>,
+  effectiveMaxLead: number,
+  effectiveMaxSpecDelta: number | null,
+  effectiveRegion: string | null,
+  computeRelaxation: boolean
+): SplitPlanOutcome {
+  if (categoryMills.length === 0) {
+    return {
+      feasible: false,
+      strategy: "NO_DOMESTIC_SUBSTITUTE",
+      allocations: [],
+      totalAllocatedQty: 0,
+      totalMaterialCostIdr: 0,
+      blendedUnitPriceIdr: 0,
+      maxDeliveryDays: 0,
+      proposedCogsPerUnitIdr: shock.shockedCogsPerUnitIdr,
+      proposedMarginPct: shock.shockedMarginPct,
+      marginRecoveredPts: 0,
+      conflictNotes: [
+        `Zero domestic mills exist in catalog for ${shock.exposedCategory}. Agent branched to import renegotiation and 3-scenario FX sensitivity escalation.`,
+      ],
+      smallestRelaxation: null,
+    };
+  }
+
   const conflictNotes: string[] = [];
   const eligible: Array<{ supplier: DomesticSupplier; deltaPct: number }> = [];
 
   for (const sup of categoryMills) {
     if (excludedSet.has(sup.supplierCode)) {
-      conflictNotes.push(`Excluded ${sup.supplierName} per reviewer constraint.`);
+      conflictNotes.push(`Excluded ${sup.supplierName} per reviewer policy.`);
       continue;
     }
     if (sup.leadDays > effectiveMaxLead) {
@@ -383,6 +591,17 @@ export function solveSplitAllocation(
       proposedMarginPct: shock.shockedMarginPct,
       marginRecoveredPts: 0,
       conflictNotes,
+      smallestRelaxation: computeRelaxation
+        ? findSmallestRelaxation(
+            bom,
+            shock,
+            categoryMills,
+            excludedSet,
+            effectiveMaxLead,
+            effectiveMaxSpecDelta,
+            effectiveRegion
+          )
+        : null,
     };
   }
 
@@ -396,13 +615,13 @@ export function solveSplitAllocation(
     return a.supplier.defectRatePct - b.supplier.defectRatePct;
   });
 
-  // Single-mill pass
   for (const { supplier, deltaPct } of eligible) {
     if (supplier.moqQty <= shock.requiredQty && shock.requiredQty <= supplier.maxCapacityQty) {
       const line: AllocationLineItem = {
         supplierCode: supplier.supplierCode,
         supplierName: supplier.supplierName,
         region: supplier.region,
+        materialLabel: supplier.materialLabel,
         allocatedQty: shock.requiredQty,
         moqQty: supplier.moqQty,
         maxCapacityQty: supplier.maxCapacityQty,
@@ -413,8 +632,9 @@ export function solveSplitAllocation(
         specUnit: supplier.specUnit,
         specDeltaPct: deltaPct,
         leadDays: supplier.leadDays,
-        tkdnPct: supplier.tkdnPct,
+        otdRatePct: supplier.otdRatePct,
         defectRatePct: supplier.defectRatePct,
+        hasTkdnCert: supplier.hasTkdnCert,
         sampleLeadDays: supplier.sampleLeadDays,
       };
       return finalizeSplitOutcome("SINGLE_MILL", [line], bom, shock, conflictNotes);
@@ -470,6 +690,17 @@ export function solveSplitAllocation(
       proposedMarginPct: shock.shockedMarginPct,
       marginRecoveredPts: 0,
       conflictNotes,
+      smallestRelaxation: computeRelaxation
+        ? findSmallestRelaxation(
+            bom,
+            shock,
+            categoryMills,
+            excludedSet,
+            effectiveMaxLead,
+            effectiveMaxSpecDelta,
+            effectiveRegion
+          )
+        : null,
     };
   }
 
@@ -477,6 +708,7 @@ export function solveSplitAllocation(
     supplierCode: supplier.supplierCode,
     supplierName: supplier.supplierName,
     region: supplier.region,
+    materialLabel: supplier.materialLabel,
     allocatedQty: qty,
     moqQty: supplier.moqQty,
     maxCapacityQty: supplier.maxCapacityQty,
@@ -487,12 +719,56 @@ export function solveSplitAllocation(
     specUnit: supplier.specUnit,
     specDeltaPct: deltaPct,
     leadDays: supplier.leadDays,
-    tkdnPct: supplier.tkdnPct,
+    otdRatePct: supplier.otdRatePct,
     defectRatePct: supplier.defectRatePct,
+    hasTkdnCert: supplier.hasTkdnCert,
     sampleLeadDays: supplier.sampleLeadDays,
   }));
 
   return finalizeSplitOutcome("SPLIT_ORDER", lines, bom, shock, conflictNotes);
+}
+
+export function solveSplitAllocation(
+  bom: FactoryBom,
+  shock: MarginShockSummary,
+  allSuppliers: DomesticSupplier[],
+  constraints: ParsedHumanConstraint[]
+): SplitPlanOutcome {
+  const excludedSet = new Set<string>();
+  let effectiveMaxLead = bom.shipDeadlineDays;
+  let effectiveMaxSpecDelta: number | null = null;
+  let effectiveRegion: string | null = null;
+
+  for (const c of constraints) {
+    for (const code of c.excludedSupplierCodes) excludedSet.add(code);
+    if (c.maxLeadDays !== null) {
+      effectiveMaxLead = Math.min(effectiveMaxLead, c.maxLeadDays);
+    }
+    if (c.maxSpecDeltaPct !== null) {
+      effectiveMaxSpecDelta =
+        effectiveMaxSpecDelta === null
+          ? c.maxSpecDeltaPct
+          : Math.min(effectiveMaxSpecDelta, c.maxSpecDeltaPct);
+    }
+    if (c.preferredRegion) {
+      effectiveRegion = c.preferredRegion;
+    }
+  }
+
+  const categoryMills = allSuppliers.filter(
+    (s) => s.materialCategory === shock.exposedCategory
+  );
+
+  return solveWithResolvedParams(
+    bom,
+    shock,
+    categoryMills,
+    excludedSet,
+    effectiveMaxLead,
+    effectiveMaxSpecDelta,
+    effectiveRegion,
+    true
+  );
 }
 
 export function recalculateEditedSplit(
@@ -547,7 +823,7 @@ export function recalculateEditedSplit(
       updated,
       bom,
       shock,
-      ["Quantities adjusted manually by Procurement Lead before HITL sign-off."]
+      ["Quantities adjusted manually by Procurement Approver before HITL sign-off."]
     ),
   };
 }

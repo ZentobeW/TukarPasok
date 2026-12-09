@@ -1,11 +1,12 @@
 -- ==============================================================================
--- TukarPasok v2 — PostgreSQL 16 / Supabase Schema
--- Follows Supabase Postgres Best Practices:
---   * bigint generated always as identity primary keys
---   * exact numeric types for IDR/USD currency & technical specs (never float)
---   * text instead of varchar(n), timestamptz everywhere
---   * explicit B-tree indexes on all foreign keys & hot filter columns
---   * database-enforced HITL state-machine trigger (cannot bypass in app layer)
+-- TukarPasok v2.1 — PostgreSQL 16 / Supabase Schema
+-- Upgrades addressing Tab 5 Hard Product Critique:
+--   * Per-session sandbox isolation (session_id) for concurrent Preliminary judges
+--   * Buyer-nominated material lock (is_buyer_nominated) preventing illegal swaps
+--   * Private-factory mill metrics (otd_rate_pct, defect_rate_pct, spec_aliases)
+--   * Persistent approver policy memory (approver_policies)
+--   * Separation of duties enforced at DB trigger level (approved_by_role = 'APPROVER')
+--   * Prompt-injection audit flag on procurement_runs
 -- ==============================================================================
 
 create table if not exists public.fx_snapshots (
@@ -43,6 +44,8 @@ create table if not exists public.bom_items (
   material_name text not null,
   material_category text not null,
   origin_type text not null check (origin_type in ('IMPORTED', 'LOCAL')),
+  is_buyer_nominated boolean not null default false,
+  nomination_note text,
   unit_of_measure text not null,
   qty_per_batch numeric(12,2) not null check (qty_per_batch > 0),
   unit_cost_usd numeric(12,4) check (unit_cost_usd is null or unit_cost_usd > 0),
@@ -67,6 +70,7 @@ create table if not exists public.domestic_suppliers (
   region text not null,
   material_category text not null,
   material_label text not null,
+  spec_aliases text[] not null default '{}'::text[],
   unit_of_measure text not null,
   unit_price_idr numeric(14,2) not null check (unit_price_idr > 0),
   moq_qty numeric(12,2) not null check (moq_qty > 0),
@@ -75,8 +79,9 @@ create table if not exists public.domestic_suppliers (
   spec_metric_name text not null,
   spec_value numeric(10,2) not null,
   spec_unit text not null,
-  tkdn_pct numeric(5,2) not null check (tkdn_pct >= 0 and tkdn_pct <= 100),
+  otd_rate_pct numeric(5,2) not null check (otd_rate_pct >= 0 and otd_rate_pct <= 100),
   defect_rate_pct numeric(5,2) not null check (defect_rate_pct >= 0 and defect_rate_pct <= 100),
+  has_tkdn_cert boolean not null default false,
   sample_lead_days integer not null default 2 check (sample_lead_days > 0),
   webhook_channel text not null default 'TELEGRAM_SANDBOX',
   is_active boolean not null default true,
@@ -87,12 +92,32 @@ create table if not exists public.domestic_suppliers (
 create index if not exists idx_suppliers_category_active_lead
   on public.domestic_suppliers (material_category, is_active, lead_days);
 
+create table if not exists public.approver_policies (
+  id bigint generated always as identity primary key,
+  session_id text not null default 'default',
+  rule_label text not null,
+  rule_type text not null check (
+    rule_type in ('EXCLUDE_SUPPLIER', 'MAX_SPEC_DELTA', 'MAX_LEAD_DAYS', 'PREFERRED_REGION', 'MARGIN_FLOOR')
+  ),
+  rule_value_json jsonb not null,
+  created_by text not null,
+  is_active boolean not null default true,
+  created_at timestamptz not null default now()
+);
+
+create index if not exists idx_approver_policies_session_active
+  on public.approver_policies (session_id, is_active);
+
 create table if not exists public.procurement_runs (
   id bigint generated always as identity primary key,
+  session_id text not null default 'default',
   run_code text not null unique,
   bom_id bigint not null references public.boms(id) on delete cascade,
+  submitted_by text not null default 'PPIC Operator',
+  submitted_by_role text not null default 'OPERATOR' check (submitted_by_role in ('OPERATOR', 'APPROVER')),
   trigger_type text not null check (trigger_type in ('FX_SHOCK', 'SUPPLIER_NOTICE', 'COMBINED')),
   raw_signal_text text not null,
+  prompt_injection_detected boolean not null default false,
   fx_rate_idr numeric(14,2) not null check (fx_rate_idr > 0),
   supplier_price_hike_pct numeric(6,2) not null default 0.00,
   import_delay_days integer not null default 0,
@@ -102,6 +127,8 @@ create table if not exists public.procurement_runs (
       'ANALYZING',
       'WAITING_APPROVAL',
       'REPLANNING',
+      'NO_DOMESTIC_SUBSTITUTE',
+      'INFEASIBLE',
       'APPROVED_BY_HUMAN',
       'DISPATCHED',
       'CANCELLED'
@@ -111,8 +138,9 @@ create table if not exists public.procurement_runs (
     lifecycle_stage in (
       'AUDIT_PENDING',
       'AWAITING_HITL',
+      'RENEGOTIATION_ESCALATED',
       'SAMPLE_REQUESTED',
-      'SAMPLE_APPROVED',
+      'SAMPLE_CONFIRMED',
       'BULK_PO_READY'
     )
   ),
@@ -131,13 +159,16 @@ create table if not exists public.procurement_runs (
   ),
   hitl_notes text,
   approved_by text,
+  approved_by_role text check (approved_by_role is null or approved_by_role in ('OPERATOR', 'APPROVER')),
   approved_at timestamptz,
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now()
 );
 
-create index if not exists idx_procurement_runs_bom_id on public.procurement_runs (bom_id);
-create index if not exists idx_procurement_runs_status on public.procurement_runs (status);
+create index if not exists idx_procurement_runs_session_bom
+  on public.procurement_runs (session_id, bom_id);
+create index if not exists idx_procurement_runs_status
+  on public.procurement_runs (status);
 
 create table if not exists public.allocation_plans (
   id bigint generated always as identity primary key,
@@ -161,7 +192,16 @@ create table if not exists public.agent_trace_steps (
   run_id bigint not null references public.procurement_runs(id) on delete cascade,
   step_order integer not null,
   step_type text not null check (
-    step_type in ('REASONING', 'TOOL_CALL', 'TOOL_RESULT', 'HITL_LOCK', 'HUMAN_DECISION', 'DISPATCH')
+    step_type in (
+      'REASONING',
+      'SECURITY_GUARD',
+      'TOOL_CALL',
+      'TOOL_RESULT',
+      'HITL_LOCK',
+      'HUMAN_DECISION',
+      'DISPATCH',
+      'VENDOR_REPLY'
+    )
   ),
   tool_name text,
   summary text not null,
@@ -181,16 +221,14 @@ create table if not exists public.rfq_dispatches (
   webhook_target text not null,
   webhook_status text not null check (webhook_status in ('SENT', 'SANDBOX_LOGGED', 'FAILED')),
   vendor_payload_json jsonb not null default '{}'::jsonb,
+  vendor_reply_json jsonb,
   dispatched_at timestamptz not null default now()
 );
 
 create index if not exists idx_rfq_dispatches_run_id on public.rfq_dispatches (run_id);
 
--- ==============================================================================
--- HARD DATABASE-ENFORCED HITL TRIGGER
--- Physically blocks any transition to DISPATCHED unless human approval exists.
--- ==============================================================================
-
+-- Hard database-enforced HITL + separation-of-duties trigger.
+-- Physically blocks DISPATCHED unless an APPROVER role recorded approval after APPROVED_BY_HUMAN.
 create or replace function public.enforce_hitl_before_dispatch()
 returns trigger
 language plpgsql
@@ -202,16 +240,17 @@ begin
     if new.hitl_decision not in ('APPROVED', 'APPROVED_WITH_EDIT')
        or new.approved_by is null
        or length(trim(new.approved_by)) = 0
+       or new.approved_by_role is distinct from 'APPROVER'
        or new.approved_at is null then
       raise exception using
         errcode = 'P0001',
-        message = 'HITL_VIOLATION: Cannot transition procurement_run to DISPATCHED without recorded human approval (approved_by, approved_at, hitl_decision).';
+        message = 'HITL_VIOLATION: DISPATCHED requires an APPROVER role signature (approved_by, approved_by_role=APPROVER, approved_at, hitl_decision).';
     end if;
 
     if old.status not in ('APPROVED_BY_HUMAN', 'DISPATCHED') then
       raise exception using
         errcode = 'P0001',
-        message = format('HITL_VIOLATION: Invalid state transition from %s directly to DISPATCHED. Must pass APPROVED_BY_HUMAN first.', old.status);
+        message = format('HITL_VIOLATION: Invalid transition from %s directly to DISPATCHED. Must pass APPROVED_BY_HUMAN first.', old.status);
     end if;
   end if;
 
