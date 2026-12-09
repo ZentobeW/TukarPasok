@@ -1,46 +1,45 @@
-# TukarPasok Design Direction (Warm Industrial Ledger)
+# TukarPasok Design Direction (Deep Teal and Gold)
 
-Design Read: B2B procurement and FX-shock operations console for Indonesian factory procurement leads and Tech League judges, in a Warm Industrial Ledger style, dial ENERGY 2 / RHYTHM 2 / MOTION 1.
+Design Read: B2B procurement control and FX-shock response workspace for Indonesian factory procurement teams and Tech League judges, in a Deep Teal and Gold structured utility style, dial ENERGY 2 / RHYTHM 2 / MOTION 1.
 
 ## Identity and Dials
 
-- **Identity:** Warm Industrial Ledger. Inspired by physical textile costing books, printed factory bill-of-materials manifests, and Indonesian mill specification cards translated into a fast digital workbench.
-- **Wordmark (R-23):** Typographic wordmark `TukarPasok` set in `Fraunces` (no assumed graphic icon logo).
+- **Identity:** Deep Teal and Gold Procurement Control. Crisp white operational sheets over a pale sage-chalk canvas (`#F5F6F2`), anchored by Deep Teal (`#0D7377`) for authorized system actions and calibrated Antique Gold (`#D4AF37` borders, `#7D610B` readable ink) for financial variance and risk callouts.
+- **Wordmark (R-23):** Typographic control label `TUKARPASOK / PROCUREMENT CONTROL` paired with clean `Poppins` workspace headings (no assumed icon logo).
 - **Dials:**
-  - `ENERGY 2`: Confident, structured, unmistakable focal point on the active margin-shock decision without theatrical effects.
-  - `RHYTHM 2`: Consistent ledger structure with deliberate asymmetric column weights (`320px` queue rail, dominant center decision sheet, `360px` live execution trace) and distinct tablet/mobile reflow states.
-  - `MOTION 1`: Purposeful state transitions and hover/active feedback only. Zero endless pulses, zero floating loops, full `prefers-reduced-motion` compliance.
+  - `ENERGY 2`: Confident, structured two-column operational hierarchy with generous padding and clear financial variance callouts.
+  - `RHYTHM 2`: Asymmetric `3fr 2fr` desktop split (supplier input and cost comparison on the left, risk flags and domestic mill matches on the right) collapsing cleanly to single-column cards on tablet and phone.
+  - `MOTION 1`: Subtle button hover/press transitions only. Zero floating loops, zero pulsing status dots, full `prefers-reduced-motion` compliance.
 
 ## Palette (R-01, R-21, R-25, R-29)
 
-Active palette stays within 2 functional core colors (Pine, Oxblood) + 1 deliberate accent (Burnt Ochre) over warm stone neutrals. Every pairing below was verified with `antislop-human/contrast-check.py` (all >= 4.5:1 for normal text and >= 3:1 for non-text borders).
+Active palette uses 1 primary action color (Deep Teal), 1 calibrated warning/variance accent (Antique Gold), and 1 error/security signal (Oxblood Crimson) over neutral chalk/white surfaces. Every text pairing was verified with `antislop-human/contrast-check.py` (all >= 4.5:1; note raw `#D4AF37` fails text contrast at 2.10:1 and is strictly restricted to decorative borders and dividers).
 
-| Token | Light Mode (Archival Ledger) | Dark Mode (Matte Slate) | Purpose | Verified Contrast |
+| Token | Light Mode | Dark Mode | Purpose | Verified Contrast |
 | --- | --- | --- | --- | --- |
-| `--bg-canvas` | `#F4F1EA` | `#161412` | Unbleached stock paper / obsidian canvas | Ground plane |
-| `--bg-surface` | `#FCFBF8` | `#1F1C19` | Primary ledger sheet | Ground plane |
-| `--bg-well` | `#EBE6DC` | `#292520` | Inset specification & code well | Secondary plane |
-| `--ink-primary` | `#1C1917` | `#F5F2EB` | Primary text and tabular figures | 16.90:1 (L) / 15.17:1 (D) |
-| `--ink-secondary` | `#524B42` | `#C4BCB1` | Metadata, units, table labels | 8.30:1 (L) / 9.02:1 (D) |
-| `--border-rule` | `#D5CEC1` | `#3A342E` | Structural ledger hairline rules | Ledger grid lines |
-| `--border-control` | `#6E655A` | `#968C80` | Interactive input & button boundaries | 5.53:1 (L) / 5.14:1 (D) |
-| `--accent-ochre` | `#9E3F14` | `#EA8C55` | Deliberate accent: HITL lock & primary action | 6.39:1 (L btn) / 7.33:1 (D btn) |
-| `--accent-ochre-tint` | `#FBF0E6` (`#8C350F` text) | `#311E14` (`#F2A374` text) | Active HITL approval gate callout | 7.11:1 (L) / 7.74:1 (D) |
-| `--status-pine` | `#155E3E` on `#E6F3EC` | `#78EBC0` on `#12291F` | Margin recovered / approved dispatch | 6.81:1 (L) / 10.60:1 (D) |
-| `--status-crimson` | `#9F1D22` on `#FBEAEA` | `#FBA7AA` on `#2E1416` | Margin floor breach / rejected or infeasible | 6.76:1 (L) / 9.13:1 (D) |
+| `--bg-canvas` | `#F5F6F2` | `#111615` | Pale sage-chalk / deep slate canvas | Ground plane |
+| `--bg-surface` | `#FFFFFF` | `#181F1E` | Operational card sheet | Primary plane |
+| `--bg-well` | `#FBFCFA` | `#202927` | Inset input and specification well | Secondary plane |
+| `--ink-primary` | `#2A2A2A` | `#EEF2F0` | Headings, values, body text | 14.35:1 (L) / 14.83:1 (D) |
+| `--ink-secondary` | `#525E5B` | `#A4B2AE` | Labels, metadata, units | 6.75:1 (L) / 7.62:1 (D) |
+| `--border-rule` | `#D9DED9` | `#2D3835` | Card and table hairline rules | Structural rule |
+| `--border-control` | `#9CA8A3` | `#586964` | Input and secondary button borders | Visible boundary |
+| `--teal` | `#0D7377` | `#45C4C9` | Primary brand action and selected mill state | 5.62:1 (L) / 7.97:1 (D) |
+| `--teal-btn-bg` / `--teal-btn-ink` | `#0D7377` / `#FFFFFF` | `#3BBAC0` / `#0E1717` | Primary CTA button fill and text | 5.62:1 (L) / 7.78:1 (D) |
+| `--gold-border` | `#D4AF37` | `#C7A33A` | Warning callout and reject-action border only | Non-text accent |
+| `--gold-ink` | `#7D610B` | `#E6C456` | Readable antique gold for variance figures | 5.85:1 (L) / 9.89:1 (D) |
+| `--gold-tint-bg` / `--gold-tint-ink` | `#FFFAF0` / `#735808` | `#292211` / `#EBD075` | Margin breach callout surface and text | 6.45:1 (L) / 10.38:1 (D) |
+| `--crimson-bg` / `--crimson-ink` | `#FEF2F2` / `#9F1D22` | `#2B1416` / `#FCA5A5` | Security injection block and infeasible alerts | 7.18:1 (L) / 9.11:1 (D) |
 
 ## Typography (R-06)
 
-- **Display and Ledger Headings:** `Fraunces` (warm optical-size serif). Gives the console printed-manifest editorial weight and distinguishes it immediately from default Inter/Geist SaaS dashboards.
-- **UI Body and Controls:** `Plus Jakarta Sans`. High legibility for Indonesian and English procurement copy, dense tables, and button controls.
-- **Financial and Spec Numerals:** `IBM Plex Mono` (`font-variant-numeric: tabular-nums`). Used strictly for Rupiah/USD currency columns, GSM/Shore-C/IV tolerances, SKU codes, and tool latency metrics, never for large decorative headings.
+- **UI and Headings:** `Poppins` (geometric humanist sans with crisp weight steps `400/500/600/700` for clean modern procurement headings and body copy).
+- **Financial Numerals, Spec Tables, and Section Indices:** `IBM Plex Mono` (`font-variant-numeric: tabular-nums`) reserved for Rupiah/USD pricing, GSM/Shore-C/IV specs, batch codes, and agent tool payloads.
 
 ## One-Line Decision Reasons (R-31)
 
-- **Color:** Warm archival paper and charcoal ink evoke factory costing books while burnt ochre isolates the mandatory HITL checkpoint as the single focal action.
-- **Layout:** Asymmetric three-column workbench on desktop (two-column intermediate state on tablet, ARIA tab-switched single column on phone) centers the screen on the one real user decision: approve, edit, or reject-and-replan a domestic mill split.
-- **Typography:** Editorial serif headings paired with humanist sans controls and tabular monospace figures let procurement leads scan Rupiah deltas in under three seconds.
-- **Spacing and Radii:** Tight `2px` architectural corners on ledger sheets and `4px` on interactive controls preserve a physical spec-sheet feel and prevent pill-everywhere monotony (R-11).
-- **Elevation:** Flat ruled surfaces keep all operational data grounded; a subtle elevation shadow appears only on the top-layer `<dialog>` sheet preview so depth signals modal focus (R-12).
-- **Icons:** Six small 1.75px square-cap inline SVG glyphs (theme toggle, HITL lock, approved check, breach alert, reset, document preview) replace stock icon libraries so every mark has a specific functional role (R-04).
-- **Identity Motif:** Double-rule ledger header lines (`border-top: 2px solid` + hairline rule) and stamped monospace manifest codes (`BOM-GARMENT-01`, `RFQ-TP-...`) repeat across every sheet to anchor the product's visual signature.
+- **Color:** Deep Teal anchors authorized actions and matched domestic mills while Antique Gold isolates FX variance and breach alerts against a calm neutral canvas.
+- **Layout:** Asymmetric `3fr 2fr` workspace prioritizes the incoming supplier shock and cost comparison on the left while keeping risk flags and matched domestic mills scannable on the right; a floating bottom dock switches cleanly between Workspace, Agent Trace, and Suppliers without dead links.
+- **Typography:** `Poppins` delivers clean, approachable product copy while `IBM Plex Mono` aligns currency and spec tables for instant visual scanning.
+- **Left Border Accent (`border-l-4`):** Applied strictly as a live state signal on domestic mills currently selected in the active split allocation, never as static decoration.
+- **Elevation:** Light hairline card shadows (`shadow-xs`) separate white sheets from the `#F5F6F2` canvas, with deeper elevation reserved for the floating navigation dock and native `<dialog>` manifest.

@@ -1,15 +1,8 @@
 import type { Metadata, Viewport } from "next";
-import { Fraunces, IBM_Plex_Mono, Plus_Jakarta_Sans } from "next/font/google";
+import { IBM_Plex_Mono, Poppins } from "next/font/google";
 import "./globals.css";
 
-const fraunces = Fraunces({
-  subsets: ["latin"],
-  variable: "--font-display",
-  weight: ["500", "600", "700"],
-  display: "swap",
-});
-
-const plusJakarta = Plus_Jakarta_Sans({
+const poppins = Poppins({
   subsets: ["latin"],
   variable: "--font-sans",
   weight: ["400", "500", "600", "700"],
@@ -19,14 +12,14 @@ const plusJakarta = Plus_Jakarta_Sans({
 const ibmPlexMono = IBM_Plex_Mono({
   subsets: ["latin"],
   variable: "--font-mono",
-  weight: ["400", "500", "600"],
+  weight: ["400", "500", "600", "700"],
   display: "swap",
 });
 
 export const metadata: Metadata = {
-  title: "TukarPasok | FX-Shock BOM Costing & Domestic Supplier Console",
+  title: "TukarPasok | Procurement Control & Shock Response Workspace",
   description:
-    "B2B digital e-procurement workbench for Indonesian mid-size factories. Parses supplier price-hike notices, solves local mill splits deterministically, and enforces PostgreSQL HITL approval before Sample-RFQ dispatch.",
+    "B2B digital e-procurement shock response console for Indonesian mid-size factories. Parses supplier price-hike alerts, computes deterministic margin impact, matches domestic mill splits, and enforces human approval before Sample-RFQ dispatch.",
 };
 
 export const viewport: Viewport = {
@@ -44,7 +37,7 @@ export default function RootLayout({
   return (
     <html
       lang="en"
-      className={`${fraunces.variable} ${plusJakarta.variable} ${ibmPlexMono.variable}`}
+      className={`${poppins.variable} ${ibmPlexMono.variable}`}
       suppressHydrationWarning
     >
       <head>
