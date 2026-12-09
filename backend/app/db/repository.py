@@ -13,6 +13,7 @@ from typing import Any
 
 from psycopg.types.json import Jsonb
 
+from app.config import settings
 from app.db.connection import get_conn
 
 
@@ -44,10 +45,33 @@ def fetch_latest_fx() -> dict[str, Any]:
     if not row:
         return {
             "pair": "USD_IDR",
-            "rate_idr": Decimal("18417.00"),
-            "breach_threshold_idr": Decimal("18350.00"),
+            "rate_idr": settings.fx_fallback_usd_idr,
+            "breach_threshold_idr": settings.fx_breach_threshold_usd_idr,
             "source": "FALLBACK_CONFIG",
         }
+    result = dict(row)
+    result["breach_threshold_idr"] = settings.fx_breach_threshold_usd_idr
+    return result
+
+
+def insert_fx_snapshot(
+    *,
+    rate_idr: Decimal,
+    breach_threshold_idr: Decimal,
+    source: str,
+) -> dict[str, Any]:
+    with get_conn() as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                insert into public.fx_snapshots (pair, rate_idr, breach_threshold_idr, source)
+                values ('USD_IDR', %s, %s, %s)
+                returning pair, rate_idr, breach_threshold_idr, source, captured_at
+                """,
+                (rate_idr, breach_threshold_idr, source),
+            )
+            row = cur.fetchone()
+        conn.commit()
     return dict(row)
 
 

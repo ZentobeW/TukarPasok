@@ -30,6 +30,7 @@ from app.db.repository import (
     fetch_run_by_code,
     fetch_suppliers,
     insert_approver_policy,
+    insert_fx_snapshot,
     record_vendor_reply_in_db,
     reset_session_data,
     update_run_replan,
@@ -52,6 +53,7 @@ from app.schemas.procurement import (
     SupplierAllocationOut,
     TraceStepOut,
 )
+from app.services.fx_feed import fetch_live_usd_idr_sync
 from app.services.pdf_generator import build_sample_rfq_pdf_bytes
 from app.services.webhook import dispatch_sample_rfq_webhook
 
@@ -150,6 +152,7 @@ def _build_run_response(
     raw_signal_text: str,
     prompt_injection_detected: bool,
     fx_rate_idr: Decimal,
+    fx_breach_threshold_idr: Decimal,
     supplier_price_hike_pct: Decimal,
     import_delay_days: int,
     status: str,
@@ -198,6 +201,8 @@ def _build_run_response(
         raw_signal_text=raw_signal_text,
         prompt_injection_detected=prompt_injection_detected,
         fx_rate_idr=fx_rate_idr,
+        fx_breach_threshold_idr=fx_breach_threshold_idr,
+        fx_threshold_breached=fx_rate_idr >= fx_breach_threshold_idr,
         supplier_price_hike_pct=supplier_price_hike_pct,
         import_delay_days=import_delay_days,
         material_category=swappable_item["material_category"],
@@ -267,8 +272,35 @@ async def health_check() -> dict[str, Any]:
     }
 
 
+@router.get("/fx/live")
+def get_live_fx(
+    breach_threshold_idr: Decimal | None = Query(default=None, gt=0),
+) -> dict[str, Any]:
+    live_data = fetch_live_usd_idr_sync()
+    threshold = breach_threshold_idr or settings.fx_breach_threshold_usd_idr
+    rate = Decimal(str(live_data["rate_idr"]))
+    if live_data["live"]:
+        try:
+            insert_fx_snapshot(
+                rate_idr=rate,
+                breach_threshold_idr=threshold,
+                source=live_data["source"],
+            )
+        except Exception:
+            pass
+    return {
+        "pair": "USD_IDR",
+        "rate_idr": float(rate),
+        "breach_threshold_idr": float(threshold),
+        "breached": rate >= threshold,
+        "source": live_data["source"],
+        "live": bool(live_data["live"]),
+        "captured_at": live_data["captured_at"],
+    }
+
+
 @router.get("/boms")
-async def list_boms(session_id: str = Query(default="default", max_length=64)) -> dict[str, Any]:
+def list_boms(session_id: str = Query(default="default", max_length=64)) -> dict[str, Any]:
     try:
         fx = fetch_latest_fx()
         boms = fetch_all_boms_with_items()
@@ -285,7 +317,7 @@ async def list_boms(session_id: str = Query(default="default", max_length=64)) -
 
 
 @router.post("/shocks/run", response_model=ProcurementRunResponse)
-async def trigger_shock_run(payload: ShockRunRequest) -> ProcurementRunResponse:
+def trigger_shock_run(payload: ShockRunRequest) -> ProcurementRunResponse:
     try:
         bom = fetch_bom_by_code(payload.bom_code)
     except Exception as exc:
@@ -312,6 +344,7 @@ async def trigger_shock_run(payload: ShockRunRequest) -> ProcurementRunResponse:
     )
 
     margin_floor = payload.margin_floor_override_pct or Decimal(str(bom["target_margin_floor_pct"]))
+    fx_threshold = payload.fx_breach_threshold_idr or settings.fx_breach_threshold_usd_idr
 
     # 2. Deterministic Decimal costing shock + 3-scenario FX sensitivity band
     t_cost = time.perf_counter()
@@ -553,6 +586,7 @@ async def trigger_shock_run(payload: ShockRunRequest) -> ProcurementRunResponse:
         raw_signal_text=payload.raw_signal_text,
         prompt_injection_detected=parsed.prompt_injection_detected,
         fx_rate_idr=parsed.fx_rate_idr,
+        fx_breach_threshold_idr=fx_threshold,
         supplier_price_hike_pct=parsed.supplier_price_hike_pct,
         import_delay_days=parsed.import_delay_days,
         status=status,
@@ -796,6 +830,7 @@ async def submit_hitl_decision(run_code: str, payload: HitlDecisionRequest) -> P
             raw_signal_text=refreshed["raw_signal_text"],
             prompt_injection_detected=bool(refreshed["prompt_injection_detected"]),
             fx_rate_idr=fx_rate,
+            fx_breach_threshold_idr=settings.fx_breach_threshold_usd_idr,
             supplier_price_hike_pct=hike_pct,
             import_delay_days=int(refreshed["import_delay_days"]),
             status=new_status,
@@ -1001,6 +1036,7 @@ async def submit_hitl_decision(run_code: str, payload: HitlDecisionRequest) -> P
         raw_signal_text=refreshed["raw_signal_text"],
         prompt_injection_detected=bool(refreshed["prompt_injection_detected"]),
         fx_rate_idr=fx_rate,
+        fx_breach_threshold_idr=settings.fx_breach_threshold_usd_idr,
         supplier_price_hike_pct=hike_pct,
         import_delay_days=int(refreshed["import_delay_days"]),
         status="DISPATCHED",

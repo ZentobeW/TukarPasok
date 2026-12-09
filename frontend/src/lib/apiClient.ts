@@ -347,11 +347,77 @@ function mapApiRunToState(
   };
 }
 
+export interface LiveFxResponse {
+  rateIdr: number;
+  breachThresholdIdr: number;
+  breached: boolean;
+  source: string;
+  live: boolean;
+}
+
+export async function fetchLiveFxRate(
+  breachThresholdOverride?: number
+): Promise<LiveFxResponse | null> {
+  try {
+    const query =
+      breachThresholdOverride && breachThresholdOverride > 0
+        ? `?breach_threshold_idr=${encodeURIComponent(String(breachThresholdOverride))}`
+        : "";
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => controller.abort(), 5000);
+    const res = await fetch(`${API_BASE_URL}/api/fx/live${query}`, {
+      signal: controller.signal,
+      cache: "no-store",
+    });
+    window.clearTimeout(timer);
+    if (res.ok) {
+      const d = await res.json();
+      return {
+        rateIdr: Math.round(n(d.rate_idr)),
+        breachThresholdIdr: Math.round(n(d.breach_threshold_idr)),
+        breached: Boolean(d.breached),
+        source: String(d.source || "LIVE_USD_IDR_FEED"),
+        live: Boolean(d.live),
+      };
+    }
+  } catch {
+    // Fall through to direct public FX endpoint if local FastAPI is offline
+  }
+
+  try {
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => controller.abort(), 4500);
+    const res = await fetch("https://open.er-api.com/v6/latest/USD", {
+      signal: controller.signal,
+      cache: "no-store",
+    });
+    window.clearTimeout(timer);
+    if (res.ok) {
+      const d = await res.json();
+      const rate = Math.round(Number(d?.rates?.IDR));
+      if (Number.isFinite(rate) && rate >= 10000 && rate <= 35000) {
+        const threshold = breachThresholdOverride || 18350;
+        return {
+          rateIdr: rate,
+          breachThresholdIdr: threshold,
+          breached: rate >= threshold,
+          source: "OPEN_ER_API_LIVE",
+          live: true,
+        };
+      }
+    }
+  } catch {
+    // Offline fallback handled by caller
+  }
+  return null;
+}
+
 export async function runLiveShockAnalysis(params: {
   bom: FactoryBom;
   rawSignalText: string;
   sessionId: string;
   fxRateOverrideIdr: number;
+  fxBreachThresholdIdr: number;
   marginFloorOverridePct: number;
   submittedByRole: UserRole;
 }): Promise<ProcurementRunState> {
@@ -363,6 +429,7 @@ export async function runLiveShockAnalysis(params: {
       raw_signal_text: params.rawSignalText,
       session_id: params.sessionId,
       fx_rate_override_idr: params.fxRateOverrideIdr,
+      fx_breach_threshold_idr: params.fxBreachThresholdIdr,
       margin_floor_override_pct: params.marginFloorOverridePct,
       submitted_by: params.submittedByRole === "APPROVER" ? "Budi Santoso" : "PPIC Staff",
       submitted_by_role: params.submittedByRole,

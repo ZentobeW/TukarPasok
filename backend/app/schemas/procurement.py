@@ -45,6 +45,7 @@ class ShockRunRequest(BaseModel):
     )
     session_id: str = Field(default="default", max_length=64)
     fx_rate_override_idr: Decimal | None = Field(default=None, gt=0)
+    fx_breach_threshold_idr: Decimal | None = Field(default=None, gt=0)
     margin_floor_override_pct: Decimal | None = Field(default=None, gt=0, le=90)
     submitted_by: str = Field(default="PPIC Staff")
     submitted_by_role: UserRole = Field(default="OPERATOR")
@@ -151,6 +152,8 @@ class ProcurementRunResponse(BaseModel):
     raw_signal_text: str
     prompt_injection_detected: bool = False
     fx_rate_idr: Decimal
+    fx_breach_threshold_idr: Decimal = Decimal("18350.00")
+    fx_threshold_breached: bool = False
     supplier_price_hike_pct: Decimal = Decimal("0.00")
     import_delay_days: int = 0
     material_category: str = ""

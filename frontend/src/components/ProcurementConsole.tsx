@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   fetchBackendHealth,
+  fetchLiveFxRate,
   resetLiveSession,
   runLiveShockAnalysis,
   submitLiveHitlDecision,
@@ -348,6 +349,11 @@ export function ProcurementConsole() {
     Object.fromEntries(SYNTHETIC_BOMS.map((b) => [b.bomCode, b.defaultShockNotice]))
   );
   const [fxInput, setFxInput] = useState<string>(String(FX_BENCHMARK.rateIdr));
+  const [fxThresholdInput, setFxThresholdInput] = useState<string>(
+    String(FX_BENCHMARK.breachThresholdIdr)
+  );
+  const [fxSourceLabel, setFxSourceLabel] = useState<string>("Saved rate");
+  const [isFetchingFx, setIsFetchingFx] = useState<boolean>(false);
   const [activePhaseText, setActivePhaseText] = useState<string | null>(null);
   const [announcement, setAnnouncement] = useState<string>("");
 
@@ -379,10 +385,41 @@ export function ProcurementConsole() {
     fetchBackendHealth().then((health) => {
       if (active) setBackendHealth(health);
     });
+    setIsFetchingFx(true);
+    fetchLiveFxRate()
+      .then((fx) => {
+        if (!active || !fx) return;
+        setFxInput(String(fx.rateIdr));
+        if (fx.breachThresholdIdr > 0) {
+          setFxThresholdInput(String(fx.breachThresholdIdr));
+        }
+        setFxSourceLabel(fx.live ? "Live USD/IDR" : "Saved rate");
+      })
+      .finally(() => {
+        if (active) setIsFetchingFx(false);
+      });
     return () => {
       active = false;
     };
   }, []);
+
+  async function handleRefreshLiveFx() {
+    setIsFetchingFx(true);
+    const threshold = Number(fxThresholdInput) || FX_BENCHMARK.breachThresholdIdr;
+    const fx = await fetchLiveFxRate(threshold);
+    if (fx) {
+      setFxInput(String(fx.rateIdr));
+      setFxSourceLabel(fx.live ? "Live USD/IDR" : "Saved rate");
+      announce(`Updated USD rate to Rp ${fx.rateIdr.toLocaleString("id-ID")}.`);
+    } else {
+      announce("Could not reach live FX feed; keeping current rate.");
+    }
+    setIsFetchingFx(false);
+  }
+
+  const numericFxRate = Number(fxInput) || FX_BENCHMARK.rateIdr;
+  const numericFxThreshold = Number(fxThresholdInput) || FX_BENCHMARK.breachThresholdIdr;
+  const isFxThresholdBreached = numericFxRate >= numericFxThreshold;
 
   const isLiveBackend = backendHealth.status === "ok";
 
@@ -768,6 +805,7 @@ export function ProcurementConsole() {
           rawSignalText: text,
           sessionId,
           fxRateOverrideIdr: safeFx,
+          fxBreachThresholdIdr: numericFxThreshold,
           marginFloorOverridePct: effectiveMarginFloor,
           submittedByRole: activeRole,
         });
@@ -1139,6 +1177,8 @@ export function ProcurementConsole() {
       Object.fromEntries(SYNTHETIC_BOMS.map((b) => [b.bomCode, b.defaultShockNotice]))
     );
     setFxInput(String(FX_BENCHMARK.rateIdr));
+    setFxThresholdInput(String(FX_BENCHMARK.breachThresholdIdr));
+    setFxSourceLabel("Saved rate");
     setSelectedBomCode(SYNTHETIC_BOMS[0].bomCode);
     setShowRejectBox(false);
     setShowEditBox(false);
@@ -1373,41 +1413,84 @@ export function ProcurementConsole() {
                         <div className="font-mono-tabular mt-1 text-lg font-semibold text-[var(--ink-primary)]">
                           {selectedBom.batchUnits.toLocaleString("id-ID")} {selectedBom.unitLabel}
                         </div>
-                        <div className="mt-3.5 grid grid-cols-2 gap-3 text-xs text-[var(--ink-secondary)]">
+                        <div className="mt-3.5 space-y-3 text-xs text-[var(--ink-secondary)]">
                           <div>
-                            <label htmlFor="fx-spot-inline" className="block font-medium">
-                              USD rate (Rp)
-                            </label>
+                            <div className="flex items-center justify-between gap-2">
+                              <label htmlFor="fx-spot-inline" className="font-medium">
+                                USD rate (Rp)
+                              </label>
+                              <button
+                                type="button"
+                                onClick={handleRefreshLiveFx}
+                                disabled={isFetchingFx}
+                                className="font-semibold text-[var(--teal)] hover:underline disabled:opacity-50"
+                              >
+                                {isFetchingFx ? "Updating..." : "Refresh live"}
+                              </button>
+                            </div>
                             <input
                               id="fx-spot-inline"
                               type="number"
                               min={10000}
-                              max={30000}
+                              max={35000}
                               value={fxInput}
-                              onChange={(e) => setFxInput(e.target.value)}
+                              onChange={(e) => {
+                                setFxInput(e.target.value);
+                                setFxSourceLabel("Custom rate");
+                              }}
                               className="font-mono-tabular mt-1 min-h-[38px] w-full rounded-md border border-[var(--border-control)] bg-[var(--bg-surface)] px-2 text-xs font-semibold text-[var(--ink-primary)]"
                             />
+                            <div className="mt-1 flex items-center justify-between text-[11px]">
+                              <span>{fxSourceLabel}</span>
+                              <span
+                                className={`font-semibold ${
+                                  isFxThresholdBreached
+                                    ? "text-[var(--gold-ink)]"
+                                    : "text-[var(--teal)]"
+                                }`}
+                              >
+                                {isFxThresholdBreached ? "Above FX alert" : "Below FX alert"}
+                              </span>
+                            </div>
                           </div>
-                          <div>
-                            <label htmlFor="floor-inline" className="block font-medium">
-                              Min margin (%)
-                            </label>
-                            <input
-                              id="floor-inline"
-                              type="number"
-                              min={1}
-                              max={50}
-                              step={0.5}
-                              value={effectiveMarginFloor}
-                              onChange={(e) =>
-                                setMarginFloorOverrides((prev) => ({
-                                  ...prev,
-                                  [selectedBom.bomCode]:
-                                    Number(e.target.value) || selectedBom.targetMarginFloorPct,
-                                }))
-                              }
-                              className="font-mono-tabular mt-1 min-h-[38px] w-full rounded-md border border-[var(--border-control)] bg-[var(--bg-surface)] px-2 text-xs font-semibold text-[var(--ink-primary)]"
-                            />
+
+                          <div className="grid grid-cols-2 gap-3">
+                            <div>
+                              <label htmlFor="fx-threshold-inline" className="block font-medium">
+                                FX alert (Rp)
+                              </label>
+                              <input
+                                id="fx-threshold-inline"
+                                type="number"
+                                min={10000}
+                                max={35000}
+                                step={50}
+                                value={fxThresholdInput}
+                                onChange={(e) => setFxThresholdInput(e.target.value)}
+                                className="font-mono-tabular mt-1 min-h-[38px] w-full rounded-md border border-[var(--border-control)] bg-[var(--bg-surface)] px-2 text-xs font-semibold text-[var(--ink-primary)]"
+                              />
+                            </div>
+                            <div>
+                              <label htmlFor="floor-inline" className="block font-medium">
+                                Min margin (%)
+                              </label>
+                              <input
+                                id="floor-inline"
+                                type="number"
+                                min={1}
+                                max={50}
+                                step={0.5}
+                                value={effectiveMarginFloor}
+                                onChange={(e) =>
+                                  setMarginFloorOverrides((prev) => ({
+                                    ...prev,
+                                    [selectedBom.bomCode]:
+                                      Number(e.target.value) || selectedBom.targetMarginFloorPct,
+                                  }))
+                                }
+                                className="font-mono-tabular mt-1 min-h-[38px] w-full rounded-md border border-[var(--border-control)] bg-[var(--bg-surface)] px-2 text-xs font-semibold text-[var(--ink-primary)]"
+                              />
+                            </div>
                           </div>
                         </div>
                       </div>
@@ -1984,13 +2067,17 @@ export function ProcurementConsole() {
 
                 <div className="divide-y divide-[var(--border-soft)] text-sm">
                   <div className="p-5">
-                    <div className="text-xs font-semibold text-[var(--gold-ink)]">
-                      1. Currency impact
+                    <div
+                      className={`text-xs font-semibold ${
+                        isFxThresholdBreached ? "text-[var(--gold-ink)]" : "text-[var(--teal)]"
+                      }`}
+                    >
+                      1. Currency impact{" "}
+                      {isFxThresholdBreached ? "(FX alert triggered)" : "(within FX alert)"}
                     </div>
                     <p className="mt-1 text-[var(--ink-secondary)]">
-                      USD rose from {formatIdr(selectedBom.baselineFxIdr)} to{" "}
-                      {formatIdr(Number(fxInput) || FX_BENCHMARK.rateIdr)}, pushing your import cost
-                      above your {effectiveMarginFloor.toFixed(1)}% minimum profit margin.
+                      USD is at {formatIdr(numericFxRate)} vs. your {formatIdr(numericFxThreshold)}{" "}
+                      alert threshold (budget {formatIdr(selectedBom.baselineFxIdr)}).
                     </p>
                   </div>
 
