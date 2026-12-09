@@ -33,8 +33,8 @@ Active palette uses 1 primary action color (Deep Teal), 1 calibrated warning/var
 
 ## Typography (R-06)
 
-- **UI and Headings:** `Poppins` (geometric humanist sans with crisp weight steps `400/500/600/700` for clean modern procurement headings and body copy).
-- **Financial Numerals, Spec Tables, and Section Indices:** `IBM Plex Mono` (`font-variant-numeric: tabular-nums`) reserved for Rupiah/USD pricing, GSM/Shore-C/IV specs, batch codes, and agent tool payloads.
+- **UI, Headings, Controls, and Navigation:** `Poppins` in plain sentence case throughout so everyday factory staff never feel like they are using a developer terminal.
+- **Financial Numerals and Technical JSON Inspector Only:** `IBM Plex Mono` (`font-variant-numeric: tabular-nums`) reserved strictly for Rupiah/USD figures, percentages, quantities, and the expandable technical details inside the Activity tab.
 
 ## One-Line Decision Reasons (R-31)
 

@@ -58,14 +58,14 @@ export function ThemeToggle() {
     <button
       type="button"
       onClick={handleToggle}
-      className="btn-transition inline-flex min-h-[44px] items-center gap-2 rounded-lg border border-[var(--border-control)] bg-[var(--bg-surface)] px-3 font-mono-tabular text-[11px] font-medium uppercase text-[var(--ink-primary)] hover:bg-[var(--bg-well)]"
+      className="btn-transition inline-flex min-h-[44px] items-center gap-2 rounded-lg border border-[var(--border-control)] bg-[var(--bg-surface)] px-3.5 text-sm font-medium text-[var(--ink-primary)] hover:bg-[var(--bg-well)]"
     >
       <span className="theme-label-dark items-center gap-1.5">
-        <MoonIcon className="h-3.5 w-3.5" />
+        <MoonIcon className="h-4 w-4" />
         <span>Dark</span>
       </span>
       <span className="theme-label-light items-center gap-1.5">
-        <SunIcon className="h-3.5 w-3.5" />
+        <SunIcon className="h-4 w-4" />
         <span>Light</span>
       </span>
     </button>
