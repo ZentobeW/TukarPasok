@@ -167,6 +167,8 @@ create table if not exists public.procurement_runs (
 
 create index if not exists idx_procurement_runs_session_bom
   on public.procurement_runs (session_id, bom_id);
+create index if not exists idx_procurement_runs_bom_id
+  on public.procurement_runs (bom_id);
 create index if not exists idx_procurement_runs_status
   on public.procurement_runs (status);
 
@@ -229,17 +231,19 @@ create index if not exists idx_rfq_dispatches_run_id on public.rfq_dispatches (r
 
 -- Hard database-enforced HITL + separation-of-duties trigger.
 -- Physically blocks DISPATCHED unless an APPROVER role recorded approval after APPROVED_BY_HUMAN.
+-- Uses SECURITY INVOKER (default) and pinned search_path for Supabase Security Advisor compliance.
 create or replace function public.enforce_hitl_before_dispatch()
 returns trigger
 language plpgsql
+set search_path = ''
 as $$
 begin
-  new.updated_at := now();
+  new.updated_at := pg_catalog.now();
 
   if new.status = 'DISPATCHED' then
     if new.hitl_decision not in ('APPROVED', 'APPROVED_WITH_EDIT')
        or new.approved_by is null
-       or length(trim(new.approved_by)) = 0
+       or pg_catalog.length(pg_catalog.btrim(new.approved_by)) = 0
        or new.approved_by_role is distinct from 'APPROVER'
        or new.approved_at is null then
       raise exception using
@@ -250,7 +254,7 @@ begin
     if old.status not in ('APPROVED_BY_HUMAN', 'DISPATCHED') then
       raise exception using
         errcode = 'P0001',
-        message = format('HITL_VIOLATION: Invalid transition from %s directly to DISPATCHED. Must pass APPROVED_BY_HUMAN first.', old.status);
+        message = pg_catalog.format('HITL_VIOLATION: Invalid transition from %s directly to DISPATCHED. Must pass APPROVED_BY_HUMAN first.', old.status);
     end if;
   end if;
 
@@ -264,3 +268,20 @@ create trigger trg_enforce_hitl_before_dispatch
 before update on public.procurement_runs
 for each row
 execute function public.enforce_hitl_before_dispatch();
+
+-- ==============================================================================
+-- Supabase Row Level Security (RLS)
+-- Enable RLS on every table in public so anon/authenticated PostgREST traffic
+-- cannot read or mutate procurement tables directly. FastAPI connects via the
+-- server-side Postgres connection string (DATABASE_URL) and enforces session_id
+-- scoping plus the trg_enforce_hitl_before_dispatch trigger.
+-- ==============================================================================
+alter table public.fx_snapshots enable row level security;
+alter table public.boms enable row level security;
+alter table public.bom_items enable row level security;
+alter table public.domestic_suppliers enable row level security;
+alter table public.approver_policies enable row level security;
+alter table public.procurement_runs enable row level security;
+alter table public.allocation_plans enable row level security;
+alter table public.agent_trace_steps enable row level security;
+alter table public.rfq_dispatches enable row level security;

@@ -1,6 +1,14 @@
 "use client";
 
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import {
+  fetchBackendHealth,
+  resetLiveSession,
+  runLiveShockAnalysis,
+  submitLiveHitlDecision,
+  triggerLiveVendorReply,
+  type BackendHealth,
+} from "@/lib/apiClient";
 import {
   FX_BENCHMARK,
   SYNTHETIC_BOMS,
@@ -354,8 +362,29 @@ export function ProcurementConsole() {
 
   const [rfqDialogOpen, setRfqDialogOpen] = useState<boolean>(false);
   const [showDevTrace, setShowDevTrace] = useState<boolean>(false);
+  const [sessionId] = useState<string>(() => `sess-${Math.random().toString(36).slice(2, 10)}`);
+  const [backendHealth, setBackendHealth] = useState<BackendHealth>({
+    status: "offline",
+    geminiConfigured: false,
+    dbConnected: false,
+    dbProvider: "offline",
+    schemaReady: false,
+    model: "gemini-4-hydrogen",
+  });
 
   const timersRef = useRef<number[]>([]);
+
+  useEffect(() => {
+    let active = true;
+    fetchBackendHealth().then((health) => {
+      if (active) setBackendHealth(health);
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const isLiveBackend = backendHealth.status === "ok";
 
   const selectedBom: FactoryBom = useMemo(
     () => SYNTHETIC_BOMS.find((b) => b.bomCode === selectedBomCode) ?? SYNTHETIC_BOMS[0],
@@ -715,7 +744,7 @@ export function ProcurementConsole() {
     });
   }
 
-  function handleAnalyzeSubmit(e: React.FormEvent) {
+  async function handleAnalyzeSubmit(e: React.FormEvent) {
     e.preventDefault();
     const numericFx = Number(fxInput);
     const safeFx = Number.isFinite(numericFx) && numericFx > 0 ? numericFx : FX_BENCHMARK.rateIdr;
@@ -724,16 +753,71 @@ export function ProcurementConsole() {
       announce("Paste a supplier message before checking price impact.");
       return;
     }
+
+    if (isLiveBackend) {
+      clearPendingTimers();
+      setShowRejectBox(false);
+      setShowEditBox(false);
+      setConstraintError(null);
+      setManualEditError(null);
+      setActivePhaseText("Reading supplier notice with Gemini and querying Supabase mills...");
+      announce("Checking price impact via Supabase and Gemini.");
+      try {
+        const liveRun = await runLiveShockAnalysis({
+          bom: selectedBom,
+          rawSignalText: text,
+          sessionId,
+          fxRateOverrideIdr: safeFx,
+          marginFloorOverridePct: effectiveMarginFloor,
+          submittedByRole: activeRole,
+        });
+        setRunsByBom((prev) => ({ ...prev, [selectedBom.bomCode]: liveRun }));
+        setActivePhaseText(null);
+        announce(`Price check finished: ${friendlyStatusLabel(liveRun.status)}.`);
+        return;
+      } catch {
+        setActivePhaseText(null);
+      }
+    }
+
     executeAgentPipeline(selectedBom, text, safeFx, [], null, effectiveMarginFloor);
   }
 
-  function handleSubmitConstraint(e: React.FormEvent) {
+  async function handleSubmitConstraint(e: React.FormEvent) {
     e.preventDefault();
     if (!activeRun) return;
     const trimmed = constraintInput.trim();
     if (!trimmed) {
       setConstraintError("Tell us which mill to skip, or set a max delivery time or fabric difference.");
       return;
+    }
+
+    if (isLiveBackend && !activeRun.runCode.startsWith("RUN-TP-")) {
+      setConstraintError(null);
+      setActivePhaseText("Updating mill plan in Supabase with Gemini...");
+      try {
+        const updated = await submitLiveHitlDecision({
+          runCode: activeRun.runCode,
+          bom: selectedBom,
+          sessionId,
+          action: "REJECT_WITH_CONSTRAINT",
+          reviewerRole: activeRole,
+          constraintNote: trimmed,
+          saveAsPolicy,
+        });
+        setRunsByBom((prev) => ({ ...prev, [selectedBom.bomCode]: updated }));
+        setConstraintInput("");
+        setShowRejectBox(false);
+        setActivePhaseText(null);
+        announce("Updated mill plan from Supabase.");
+        return;
+      } catch (err) {
+        setActivePhaseText(null);
+        setConstraintError(
+          err instanceof Error ? err.message : "Could not apply constraint on server."
+        );
+        return;
+      }
     }
 
     const parsed = parseHumanConstraint(trimmed, categorySuppliers);
@@ -770,8 +854,35 @@ export function ProcurementConsole() {
     );
   }
 
-  function handleApplySmallestRelaxation(relaxation: RelaxationSuggestion) {
+  async function handleApplySmallestRelaxation(relaxation: RelaxationSuggestion) {
     if (!activeRun) return;
+
+    if (isLiveBackend && !activeRun.runCode.startsWith("RUN-TP-")) {
+      setActivePhaseText("Adjusting limit and recalculating in Supabase...");
+      try {
+        const updated = await submitLiveHitlDecision({
+          runCode: activeRun.runCode,
+          bom: selectedBom,
+          sessionId,
+          action: "REJECT_WITH_CONSTRAINT",
+          reviewerRole: activeRole,
+          relaxedMaxLeadDays:
+            relaxation.parameter === "max_lead_days" ? relaxation.suggestedNumericValue : undefined,
+          relaxedMaxSpecDeltaPct:
+            relaxation.parameter === "max_spec_delta_pct"
+              ? relaxation.suggestedNumericValue
+              : undefined,
+          clearPreferredRegion: relaxation.parameter === "preferred_region",
+        });
+        setRunsByBom((prev) => ({ ...prev, [selectedBom.bomCode]: updated }));
+        setActivePhaseText(null);
+        announce("Updated mill plan with relaxed limit.");
+        return;
+      } catch {
+        setActivePhaseText(null);
+      }
+    }
+
     const relaxedConstraints = activeRun.activeConstraints.map((c) => {
       if (relaxation.parameter === "max_lead_days" && c.maxLeadDays !== null) {
         return {
@@ -815,8 +926,40 @@ export function ProcurementConsole() {
     setShowEditBox((prev) => !prev);
   }
 
-  function handleApprove(decisionType: "APPROVED" | "APPROVED_WITH_EDIT") {
+  async function handleApprove(decisionType: "APPROVED" | "APPROVED_WITH_EDIT") {
     if (!activeRun || activeRole !== "APPROVER") return;
+
+    if (isLiveBackend && !activeRun.runCode.startsWith("RUN-TP-")) {
+      const editedAllocations =
+        decisionType === "APPROVED_WITH_EDIT"
+          ? activeRun.plan.allocations.map((line) => ({
+              supplier_code: line.supplierCode,
+              allocated_qty: Number(manualQtys[line.supplierCode] ?? line.allocatedQty),
+            }))
+          : undefined;
+      setManualEditError(null);
+      setActivePhaseText("Recording Manager approval in Supabase...");
+      try {
+        const dispatched = await submitLiveHitlDecision({
+          runCode: activeRun.runCode,
+          bom: selectedBom,
+          sessionId,
+          action: decisionType === "APPROVED_WITH_EDIT" ? "APPROVE_WITH_EDIT" : "APPROVE",
+          reviewerRole: activeRole,
+          editedAllocations,
+        });
+        setRunsByBom((prev) => ({ ...prev, [selectedBom.bomCode]: dispatched }));
+        setShowEditBox(false);
+        setShowRejectBox(false);
+        setActivePhaseText(null);
+        announce(`Approved and sent sample request ${dispatched.dispatch?.rfqCode ?? ""}.`);
+        return;
+      } catch (err) {
+        setActivePhaseText(null);
+        setManualEditError(err instanceof Error ? err.message : "Approval failed on server.");
+        return;
+      }
+    }
 
     let finalPlan = activeRun.plan;
     if (decisionType === "APPROVED_WITH_EDIT") {
@@ -907,8 +1050,46 @@ export function ProcurementConsole() {
     announce(`Approved and sent sample request ${rfqCode}.`);
   }
 
-  function handleSimulateVendorReply() {
+  async function handleSimulateVendorReply() {
     if (!activeRun || !activeRun.dispatch) return;
+
+    if (isLiveBackend && !activeRun.runCode.startsWith("RUN-TP-")) {
+      try {
+        const res = await triggerLiveVendorReply(activeRun.runCode);
+        const nextOrder = activeRun.traceSteps.length + 1;
+        setRunsByBom((prev) => ({
+          ...prev,
+          [selectedBom.bomCode]: {
+            ...activeRun,
+            dispatch: {
+              ...activeRun.dispatch!,
+              lifecycleStage: res.lifecycle_stage,
+              vendorReplySummary: res.vendor_reply_summary,
+            },
+            traceSteps: [
+              ...activeRun.traceSteps,
+              {
+                id: `${activeRun.runCode}-s-${nextOrder}`,
+                stepOrder: nextOrder,
+                stepType: "VENDOR_REPLY",
+                toolName: "receive_vendor_webhook",
+                summary: res.vendor_reply_summary,
+                payload: {
+                  rfq_code: activeRun.dispatch!.rfqCode,
+                  lifecycle_stage: res.lifecycle_stage,
+                },
+                latencyMs: 12,
+                timestamp: nowStamp(),
+              },
+            ],
+          },
+        }));
+        announce("Supplier reply saved to Supabase.");
+        return;
+      } catch {
+        // fall through to local simulation
+      }
+    }
     const vendorNames = activeRun.plan.allocations
       .map((a) => a.supplierName.replace(" (Synthetic)", ""))
       .join(" and ");
@@ -948,6 +1129,9 @@ export function ProcurementConsole() {
 
   function handleResetWorkspace() {
     clearPendingTimers();
+    if (isLiveBackend) {
+      resetLiveSession(sessionId).catch(() => {});
+    }
     setRunsByBom({});
     setStandingPolicies([]);
     setMarginFloorOverrides({});
@@ -2202,7 +2386,11 @@ export function ProcurementConsole() {
       <footer className="no-print mx-auto w-full max-w-[1280px] px-4 pb-8 pt-2 text-xs text-[var(--ink-secondary)] sm:px-8 lg:px-10">
         <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--border-rule)] pt-4">
           <span>TukarPasok · Built for Tech League 2026, GDGoC IPB University</span>
-          <span>Demo mode using synthetic factory and mill data</span>
+          <span>
+            {isLiveBackend
+              ? `Connected: ${backendHealth.dbProvider === "supabase" ? "Supabase" : "PostgreSQL"} + ${backendHealth.model}`
+              : "Demo mode using synthetic factory and mill data"}
+          </span>
         </div>
       </footer>
 

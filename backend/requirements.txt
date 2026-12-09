@@ -1,20 +1,20 @@
-# Core API
-fastapi==0.115.6
-uvicorn[standard]==0.34.0
-pydantic==2.10.6
-pydantic-settings==2.7.1
+# Core API (Python 3.11-3.14 wheel-compatible)
+fastapi>=0.115.12
+uvicorn[standard]>=0.34.0
+pydantic>=2.12.0
+pydantic-settings>=2.8.0
 
-# Google Gemini API (v3.5+ GA Interactions API)
-google-genai>=3.5.0
-langgraph>=0.3.0
+# Google Gemini API
+google-genai>=1.10.0
 
-# Database (PostgreSQL / Supabase)
-psycopg[binary]==3.2.4
+# Database (PostgreSQL 16 / Supabase Pooler)
+psycopg[binary]>=3.2.6
+psycopg-pool>=3.2.6
 
 # Documents & External Actions
-reportlab==4.3.1
-httpx==0.28.1
+reportlab>=4.3.1
+httpx>=0.28.1
 
 # Testing & Quality
-pytest==8.3.4
-pytest-asyncio==0.25.2
+pytest>=8.3.4
+pytest-asyncio>=0.25.2

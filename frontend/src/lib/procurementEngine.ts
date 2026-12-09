@@ -130,7 +130,8 @@ export interface DispatchReceipt {
   decisionType: "APPROVED" | "APPROVED_WITH_EDIT";
   lifecycleStage: "SAMPLE_REQUESTED" | "SAMPLE_CONFIRMED";
   webhookTarget: string;
-  webhookStatus: "SANDBOX_LOGGED";
+  webhookStatus: "SENT" | "SANDBOX_LOGGED" | "FAILED";
+  pdfUrl?: string;
   vendorPayloads: Array<{
     supplierCode: string;
     supplierName: string;

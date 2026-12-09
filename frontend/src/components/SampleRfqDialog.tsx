@@ -275,6 +275,17 @@ export function SampleRfqDialog({ open, bom, run, onClose }: SampleRfqDialogProp
                     {copied ? <CheckIcon /> : <DocIcon />}
                     <span>{copied ? "Copied summary" : "Copy details"}</span>
                   </button>
+                  {dispatch.pdfUrl ? (
+                    <a
+                      href={dispatch.pdfUrl}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="btn-transition inline-flex min-h-[44px] items-center gap-2 rounded-lg border border-[var(--teal)] bg-[var(--bg-surface)] px-4 text-sm font-semibold text-[var(--teal)] hover:bg-[var(--bg-well)]"
+                    >
+                      <DocIcon />
+                      <span>Download A4 PDF</span>
+                    </a>
+                  ) : null}
                   <button
                     type="button"
                     onClick={handlePrintPdf}
