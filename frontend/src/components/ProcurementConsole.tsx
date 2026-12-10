@@ -378,6 +378,9 @@ export function ProcurementConsole() {
     model: "gemini-4-hydrogen",
   });
 
+  const [backendError, setBackendError] = useState<string | null>(null);
+  const [isRetryingBackend, setIsRetryingBackend] = useState<boolean>(false);
+
   const timersRef = useRef<number[]>([]);
 
   useEffect(() => {
@@ -402,6 +405,19 @@ export function ProcurementConsole() {
       active = false;
     };
   }, []);
+
+  async function handleRetryBackend() {
+    setIsRetryingBackend(true);
+    const health = await fetchBackendHealth();
+    setBackendHealth(health);
+    if (health.status === "ok") {
+      setBackendError(null);
+      announce("Reconnected to the AI backend.");
+    } else {
+      announce("AI backend is still unreachable.");
+    }
+    setIsRetryingBackend(false);
+  }
 
   async function handleRefreshLiveFx() {
     setIsFetchingFx(true);
@@ -729,6 +745,7 @@ export function ProcurementConsole() {
         runCode,
         bomCode: bom.bomCode,
         submittedByRole: existingRun?.submittedByRole ?? activeRole,
+        engineLabel: "Offline: pattern matching, no AI",
         status: isReplan ? "REPLANNING" : "ANALYZING",
         replanIteration: iteration,
         rawSignalText,
@@ -813,8 +830,11 @@ export function ProcurementConsole() {
         setActivePhaseText(null);
         announce(`Price check finished: ${friendlyStatusLabel(liveRun.status)}.`);
         return;
-      } catch {
+      } catch (err) {
         setActivePhaseText(null);
+        const reason = err instanceof Error ? err.message : "AI backend request failed";
+        setBackendError(reason);
+        announce(`AI backend failed (${reason}). Showing an offline result without AI.`);
       }
     }
 
@@ -843,7 +863,10 @@ export function ProcurementConsole() {
           constraintNote: trimmed,
           saveAsPolicy,
         });
-        setRunsByBom((prev) => ({ ...prev, [selectedBom.bomCode]: updated }));
+        setRunsByBom((prev) => ({
+          ...prev,
+          [selectedBom.bomCode]: { ...updated, engineLabel: activeRun.engineLabel },
+        }));
         setConstraintInput("");
         setShowRejectBox(false);
         setActivePhaseText(null);
@@ -912,12 +935,18 @@ export function ProcurementConsole() {
               : undefined,
           clearPreferredRegion: relaxation.parameter === "preferred_region",
         });
-        setRunsByBom((prev) => ({ ...prev, [selectedBom.bomCode]: updated }));
+        setRunsByBom((prev) => ({
+          ...prev,
+          [selectedBom.bomCode]: { ...updated, engineLabel: activeRun.engineLabel },
+        }));
         setActivePhaseText(null);
         announce("Updated mill plan with relaxed limit.");
         return;
-      } catch {
+      } catch (err) {
         setActivePhaseText(null);
+        const reason = err instanceof Error ? err.message : "AI backend request failed";
+        setBackendError(reason);
+        announce(`AI backend failed (${reason}). Applying the change offline.`);
       }
     }
 
@@ -992,7 +1021,10 @@ export function ProcurementConsole() {
           reviewerRole: activeRole,
           editedAllocations,
         });
-        setRunsByBom((prev) => ({ ...prev, [selectedBom.bomCode]: dispatched }));
+        setRunsByBom((prev) => ({
+          ...prev,
+          [selectedBom.bomCode]: { ...dispatched, engineLabel: activeRun.engineLabel },
+        }));
         setShowEditBox(false);
         setShowRejectBox(false);
         setActivePhaseText(null);
@@ -1332,6 +1364,30 @@ export function ProcurementConsole() {
         tabIndex={-1}
         className="no-print mx-auto w-full max-w-[1280px] flex-1 px-4 py-6 sm:px-8 lg:px-10 lg:py-7"
       >
+        {!isLiveBackend || backendError ? (
+          <div
+            role="status"
+            className="mb-5 flex flex-wrap items-start justify-between gap-3 rounded-lg border border-[var(--gold-border)] bg-[var(--gold-tint-bg)] p-4 text-sm text-[var(--gold-ink)]"
+          >
+            <p className="max-w-3xl">
+              <strong>Offline demo mode.</strong>{" "}
+              {backendError
+                ? `The AI backend failed (${backendError}), so `
+                : "The AI backend is not reachable, so "}
+              supplier messages are read by simple pattern matching instead of Gemini, and results
+              are not saved. All factory and mill data is synthetic.
+            </p>
+            <button
+              type="button"
+              onClick={handleRetryBackend}
+              disabled={isRetryingBackend}
+              className="btn-transition min-h-[36px] rounded-lg border border-[var(--gold-border)] bg-[var(--bg-surface)] px-3 text-xs font-semibold hover:bg-[var(--bg-well)] disabled:opacity-45"
+            >
+              {isRetryingBackend ? "Checking..." : "Retry connection"}
+            </button>
+          </div>
+        ) : null}
+
         {/* Friendly intro strip */}
         <div className="mb-6 flex flex-wrap items-center justify-between gap-3 border-b border-[var(--border-rule)] pb-5">
           <div>
@@ -1715,6 +1771,25 @@ export function ProcurementConsole() {
                           ))}
                         </div>
                       </div>
+
+                      {activeRun.engineLabel ? (
+                        <p className="mt-4 text-xs text-[var(--ink-secondary)]">
+                          Supplier message read by:{" "}
+                          <span
+                            className={`font-semibold ${
+                              activeRun.engineLabel.includes("(live)")
+                                ? "text-[var(--teal)]"
+                                : "text-[var(--gold-ink)]"
+                            }`}
+                          >
+                            {activeRun.engineLabel.includes("(live)")
+                              ? activeRun.engineLabel.replace(" (live)", " (Gemini, live)")
+                              : activeRun.engineLabel.startsWith("deterministic-fallback")
+                                ? "Pattern matching (Gemini unavailable for this request)"
+                                : activeRun.engineLabel}
+                          </span>
+                        </p>
+                      ) : null}
 
                       {/* Plain-English Callouts */}
                       {activeRun.signal.promptInjectionDetected ? (

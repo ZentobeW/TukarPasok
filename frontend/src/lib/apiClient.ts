@@ -130,7 +130,8 @@ function n(v: number | string | null | undefined): number {
 export async function fetchBackendHealth(): Promise<BackendHealth> {
   try {
     const controller = new AbortController();
-    const timer = window.setTimeout(() => controller.abort(), 2500);
+    // Hosted backends can take several seconds to wake from idle.
+    const timer = window.setTimeout(() => controller.abort(), 8000);
     const res = await fetch(`${API_BASE_URL}/api/health`, {
       signal: controller.signal,
       cache: "no-store",
@@ -271,6 +272,7 @@ function mapApiRunToState(api: ApiRunResponse, bom: FactoryBom): ProcurementRunS
     runCode: api.run_code,
     bomCode: api.bom_code,
     submittedByRole: api.submitted_by_role ?? "OPERATOR",
+    engineLabel: api.gemini_engine ?? null,
     status: statusMap[api.status] ?? "WAITING_APPROVAL",
     replanIteration: api.replan_iteration,
     rawSignalText: api.raw_signal_text,

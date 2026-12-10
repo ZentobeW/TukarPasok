@@ -157,6 +157,8 @@ export interface ProcurementRunState {
   traceSteps: TraceStep[];
   dispatch: DispatchReceipt | null;
   errorMessage: string | null;
+  /** Which engine read the supplier message, e.g. "gemini-4-hydrogen (live)" or the offline parser. */
+  engineLabel?: string | null;
 }
 
 const INJECTION_CHECKS: Array<{ label: string; regex: RegExp }> = [
