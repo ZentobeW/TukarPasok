@@ -2,21 +2,28 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
+  createLocalSupplier,
   extractSupplierFile,
   fetchBackendHealth,
   fetchLiveFxRate,
+  fetchRunHistory,
   fetchRunLiveStatus,
+  fetchSingleRun,
+  fetchSupabaseCatalog,
   resetLiveSession,
   runLiveShockAnalysis,
   submitLiveHitlDecision,
   triggerLiveVendorReply,
   type BackendHealth,
+  type CreateSupplierPayload,
   type ExtractedFileSignal,
+  type RunHistoryItem,
 } from "@/lib/apiClient";
 import {
   FX_BENCHMARK,
   SYNTHETIC_BOMS,
   SYNTHETIC_SUPPLIERS,
+  type DomesticSupplier,
   type FactoryBom,
 } from "@/data/syntheticDataset";
 import {
@@ -45,7 +52,7 @@ import {
 import { SampleRfqDialog } from "@/components/SampleRfqDialog";
 import { ThemeToggle } from "@/components/ThemeToggle";
 
-type DockView = "workspace" | "trace" | "suppliers";
+type DockView = "workspace" | "trace" | "suppliers" | "history";
 
 function nowStamp(): string {
   return new Date().toLocaleTimeString("en-GB", {
@@ -383,7 +390,36 @@ export function ProcurementConsole() {
   const [uploadError, setUploadError] = useState<string | null>(null);
   const [isDraggingFile, setIsDraggingFile] = useState<boolean>(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
-  const [sessionId] = useState<string>(() => `sess-${Math.random().toString(36).slice(2, 10)}`);
+  const [boms, setBoms] = useState<FactoryBom[]>(SYNTHETIC_BOMS);
+  const [suppliers, setSuppliers] = useState<DomesticSupplier[]>(SYNTHETIC_SUPPLIERS);
+  const [runHistory, setRunHistory] = useState<RunHistoryItem[]>([]);
+  const [loadingRunCode, setLoadingRunCode] = useState<string | null>(null);
+  const [showAddMillForm, setShowAddMillForm] = useState<boolean>(false);
+  const [isSavingMill, setIsSavingMill] = useState<boolean>(false);
+  const [addMillError, setAddMillError] = useState<string | null>(null);
+  const [newMill, setNewMill] = useState<{
+    name: string;
+    region: string;
+    category: CreateSupplierPayload["material_category"];
+    priceIdr: string;
+    moqQty: string;
+    maxCapacityQty: string;
+    leadDays: string;
+    specValue: string;
+    hasTkdnCert: boolean;
+  }>({
+    name: "",
+    region: "Pekalongan, Jawa Tengah",
+    category: "COMBED_COTTON_30S",
+    priceIdr: "89500",
+    moqQty: "200",
+    maxCapacityQty: "800",
+    leadDays: "5",
+    specValue: "180",
+    hasTkdnCert: true,
+  });
+
+  const [sessionId, setSessionId] = useState<string>("default");
   const [backendHealth, setBackendHealth] = useState<BackendHealth>({
     status: "offline",
     geminiConfigured: false,
@@ -399,12 +435,45 @@ export function ProcurementConsole() {
 
   const timersRef = useRef<number[]>([]);
 
+  async function refreshHistory(sid: string) {
+    const items = await fetchRunHistory(sid);
+    setRunHistory(items);
+  }
+
   useEffect(() => {
     let active = true;
-    fetchBackendHealth().then((health) => {
+    let resolvedSession = "default";
+    try {
+      const existing = window.localStorage.getItem("tukarpasok_session_id");
+      if (existing) {
+        resolvedSession = existing;
+      } else {
+        resolvedSession = `sess-${Math.random().toString(36).slice(2, 10)}`;
+        window.localStorage.setItem("tukarpasok_session_id", resolvedSession);
+      }
+    } catch {
+      resolvedSession = `sess-${Math.random().toString(36).slice(2, 10)}`;
+    }
+    setSessionId(resolvedSession);
+
+    fetchBackendHealth().then(async (health) => {
       if (!active) return;
       setBackendHealth(health);
       setBackendChecked(true);
+      if (health.status === "ok") {
+        const [catalog, history] = await Promise.all([
+          fetchSupabaseCatalog(resolvedSession),
+          fetchRunHistory(resolvedSession),
+        ]);
+        if (!active) return;
+        if (catalog) {
+          setBoms(catalog.boms);
+          if (catalog.suppliers.length > 0) {
+            setSuppliers(catalog.suppliers);
+          }
+        }
+        setRunHistory(history);
+      }
     });
     setIsFetchingFx(true);
     fetchLiveFxRate()
@@ -458,8 +527,8 @@ export function ProcurementConsole() {
   const isLiveBackend = backendHealth.status === "ok";
 
   const selectedBom: FactoryBom = useMemo(
-    () => SYNTHETIC_BOMS.find((b) => b.bomCode === selectedBomCode) ?? SYNTHETIC_BOMS[0],
-    [selectedBomCode]
+    () => boms.find((b) => b.bomCode === selectedBomCode) ?? boms[0] ?? SYNTHETIC_BOMS[0],
+    [boms, selectedBomCode]
   );
 
   const effectiveMarginFloor =
@@ -510,6 +579,7 @@ export function ProcurementConsole() {
             ? "Live update from Telegram: mill confirmed sample delivery."
             : "Live update from Telegram: mill reported unable to supply."
         );
+        refreshHistory(sessionId).catch(() => {});
       }
     };
 
@@ -535,10 +605,10 @@ export function ProcurementConsole() {
 
   const categorySuppliers = useMemo(
     () =>
-      SYNTHETIC_SUPPLIERS.filter(
+      suppliers.filter(
         (s) => s.materialCategory === baselinePreview.exposedCategory
       ),
-    [baselinePreview.exposedCategory]
+    [suppliers, baselinePreview.exposedCategory]
   );
 
   function clearPendingTimers() {
@@ -591,7 +661,7 @@ export function ProcurementConsole() {
       signal.supplierPriceHikePct,
       marginFloorPct
     );
-    const plan = solveSplitAllocation(bom, shock, SYNTHETIC_SUPPLIERS, mergedConstraints);
+    const plan = solveSplitAllocation(bom, shock, suppliers, mergedConstraints);
 
     const priorSteps = existingRun ? existingRun.traceSteps : [];
     let nextStepOrder = priorSteps.length;
@@ -918,6 +988,7 @@ export function ProcurementConsole() {
         });
         setRunsByBom((prev) => ({ ...prev, [targetBom.bomCode]: liveRun }));
         setActivePhaseText(null);
+        refreshHistory(sessionId).catch(() => {});
         announce(`Price check finished: ${friendlyStatusLabel(liveRun.status)}.`);
         return;
       } catch (err) {
@@ -1036,6 +1107,7 @@ export function ProcurementConsole() {
         setConstraintInput("");
         setShowRejectBox(false);
         setActivePhaseText(null);
+        refreshHistory(sessionId).catch(() => {});
         announce("Updated mill plan from Supabase.");
         return;
       } catch (err) {
@@ -1194,6 +1266,7 @@ export function ProcurementConsole() {
         setShowEditBox(false);
         setShowRejectBox(false);
         setActivePhaseText(null);
+        refreshHistory(sessionId).catch(() => {});
         announce(`Approved and sent sample request ${dispatched.dispatch?.rfqCode ?? ""}.`);
         return;
       } catch (err) {
@@ -1372,18 +1445,22 @@ export function ProcurementConsole() {
   function handleResetWorkspace() {
     clearPendingTimers();
     if (isLiveBackend) {
-      resetLiveSession(sessionId).catch(() => {});
+      resetLiveSession(sessionId)
+        .then(() => setRunHistory([]))
+        .catch(() => {});
+    } else {
+      setRunHistory([]);
     }
     setRunsByBom({});
     setStandingPolicies([]);
     setMarginFloorOverrides({});
     setSignalDrafts(
-      Object.fromEntries(SYNTHETIC_BOMS.map((b) => [b.bomCode, b.defaultShockNotice]))
+      Object.fromEntries(boms.map((b) => [b.bomCode, b.defaultShockNotice]))
     );
     setFxInput(String(FX_BENCHMARK.rateIdr));
     setFxThresholdInput(String(FX_BENCHMARK.breachThresholdIdr));
     setFxSourceLabel("Saved rate");
-    setSelectedBomCode(SYNTHETIC_BOMS[0].bomCode);
+    setSelectedBomCode(boms[0]?.bomCode ?? SYNTHETIC_BOMS[0].bomCode);
     setShowRejectBox(false);
     setShowEditBox(false);
     setConstraintInput("");
@@ -1397,8 +1474,82 @@ export function ProcurementConsole() {
     announce("Workspace cleared.");
   }
 
+  async function handleOpenHistoryRun(runCode: string) {
+    setLoadingRunCode(runCode);
+    try {
+      const hydrated = await fetchSingleRun(runCode, boms);
+      setSelectedBomCode(hydrated.bomCode);
+      setSignalDrafts((prev) => ({ ...prev, [hydrated.bomCode]: hydrated.rawSignalText }));
+      setFxInput(String(Math.round(hydrated.signal.fxRateIdr)));
+      setRunsByBom((prev) => ({ ...prev, [hydrated.bomCode]: hydrated }));
+      setDockView("workspace");
+      announce(`Opened saved run ${runCode}.`);
+    } catch (err) {
+      announce(err instanceof Error ? err.message : "Could not open saved run.");
+    } finally {
+      setLoadingRunCode(null);
+    }
+  }
+
+  async function handleCreateMillSubmit(e: React.FormEvent) {
+    e.preventDefault();
+    setAddMillError(null);
+    const name = newMill.name.trim();
+    const region = newMill.region.trim();
+    const priceIdr = Number(newMill.priceIdr);
+    const moqQty = Number(newMill.moqQty);
+    const maxCapacityQty = Number(newMill.maxCapacityQty);
+    const leadDays = Number(newMill.leadDays);
+    const specValue = Number(newMill.specValue);
+
+    if (!name || !region) {
+      setAddMillError("Please enter both a mill name and city/province.");
+      return;
+    }
+    if (!Number.isFinite(priceIdr) || priceIdr <= 0) {
+      setAddMillError("Enter a valid price per unit in Rupiah.");
+      return;
+    }
+    if (!Number.isFinite(moqQty) || !Number.isFinite(maxCapacityQty) || maxCapacityQty < moqQty) {
+      setAddMillError("Max stock capacity must be at least the minimum order quantity.");
+      return;
+    }
+    if (!Number.isFinite(leadDays) || leadDays < 1) {
+      setAddMillError("Delivery days must be at least 1.");
+      return;
+    }
+    if (!isLiveBackend) {
+      setAddMillError("Adding a new mill requires the live Supabase backend to be online.");
+      return;
+    }
+
+    setIsSavingMill(true);
+    try {
+      const created = await createLocalSupplier({
+        supplier_name: name,
+        region,
+        material_category: newMill.category,
+        unit_price_idr: priceIdr,
+        moq_qty: moqQty,
+        max_capacity_qty: maxCapacityQty,
+        lead_days: Math.round(leadDays),
+        spec_value: Number.isFinite(specValue) && specValue > 0 ? specValue : 180,
+        has_tkdn_cert: newMill.hasTkdnCert,
+      });
+      setSuppliers((prev) => [...prev, created]);
+      setSupplierFilter(created.materialCategory);
+      setShowAddMillForm(false);
+      setNewMill((prev) => ({ ...prev, name: "" }));
+      announce(`Added ${created.supplierName} to Supabase mill directory.`);
+    } catch (err) {
+      setAddMillError(err instanceof Error ? err.message : "Could not save mill.");
+    } finally {
+      setIsSavingMill(false);
+    }
+  }
+
   function handleDockKeyDown(e: React.KeyboardEvent<HTMLButtonElement>, idx: number) {
-    const order: DockView[] = ["workspace", "trace", "suppliers"];
+    const order: DockView[] = ["workspace", "trace", "suppliers", "history"];
     if (e.key === "ArrowRight") {
       e.preventDefault();
       setDockView(order[(idx + 1) % order.length]);
@@ -1426,8 +1577,12 @@ export function ProcurementConsole() {
 
   const displayedSuppliers =
     supplierFilter === "ALL"
-      ? SYNTHETIC_SUPPLIERS
-      : SYNTHETIC_SUPPLIERS.filter((s) => s.materialCategory === supplierFilter);
+      ? suppliers
+      : suppliers.filter((s) => s.materialCategory === supplierFilter);
+
+  const evohMillCount = suppliers.filter(
+    (s) => s.materialCategory === "SPECIALTY_EVOH_RESIN"
+  ).length;
 
   const statusTone =
     activeRun?.status === "DISPATCHED" || activeRun?.status === "WAITING_APPROVAL"
@@ -1567,7 +1722,9 @@ export function ProcurementConsole() {
                 ? "Paste a supplier price update to see how it affects your order cost and compare ready Indonesian mills."
                 : dockView === "trace"
                   ? "See every step TukarPasok took to read the message, verify prices, and match local mills."
-                  : "Browse local Indonesian mills with their current prices, stock capacity, and delivery times."}
+                  : dockView === "history"
+                    ? "Reopen past price checks, manager approvals, and sample requests saved in Supabase."
+                    : "Browse or add Indonesian mills with their prices, stock capacity, and delivery times."}
             </p>
           </div>
           <div className={`flex items-center gap-2 text-sm font-semibold ${statusTone}`}>
@@ -1707,7 +1864,7 @@ export function ProcurementConsole() {
                         onChange={(e) => handleSelectBom(e.target.value)}
                         className="mt-2 min-h-[44px] w-full rounded-lg border border-[var(--border-control)] bg-[var(--bg-well)] px-3 text-sm text-[var(--ink-primary)]"
                       >
-                        {SYNTHETIC_BOMS.map((b) => (
+                        {boms.map((b) => (
                           <option key={b.bomCode} value={b.bomCode}>
                             {b.productName}
                           </option>
@@ -2744,13 +2901,13 @@ export function ProcurementConsole() {
                   rates and delivery times are fictional
                 </p>
               </div>
-              <div className="flex flex-wrap gap-2">
+              <div className="flex flex-wrap items-center gap-2">
                 {(
                   [
                     { id: "ALL", label: "All materials" },
                     { id: "COMBED_COTTON_30S", label: "Cotton fabric" },
                     { id: "EVA_FOAM_SHEET", label: "Shoe foam" },
-                    { id: "SPECIALTY_EVOH_RESIN", label: "Barrier resin (0)" },
+                    { id: "SPECIALTY_EVOH_RESIN", label: `Barrier resin (${evohMillCount})` },
                   ] as const
                 ).map((cat) => (
                   <button
@@ -2767,8 +2924,194 @@ export function ProcurementConsole() {
                     {cat.label}
                   </button>
                 ))}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setAddMillError(null);
+                    setShowAddMillForm((prev) => !prev);
+                  }}
+                  className="btn-transition min-h-[44px] rounded-lg bg-[var(--ink-primary)] px-4 text-xs font-semibold text-[var(--bg-surface)] hover:opacity-90"
+                >
+                  {showAddMillForm ? "Close form" : "+ Add local mill"}
+                </button>
               </div>
             </div>
+
+            {showAddMillForm ? (
+              <form
+                onSubmit={handleCreateMillSubmit}
+                className="border-b border-[var(--border-rule)] bg-[var(--bg-well)] p-5 sm:p-6"
+              >
+                <p className="text-sm font-semibold text-[var(--ink-primary)]">
+                  Add a new Indonesian mill to Supabase
+                </p>
+                <p className="mt-0.5 text-xs text-[var(--ink-secondary)]">
+                  Saved mills appear immediately in this directory and in future Workspace price
+                  checks.
+                </p>
+                <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                  <div>
+                    <label htmlFor="mill-name" className="block text-xs font-medium text-[var(--ink-secondary)]">
+                      Mill name
+                    </label>
+                    <input
+                      id="mill-name"
+                      type="text"
+                      required
+                      placeholder="PT Batik Tenun Pekalongan"
+                      value={newMill.name}
+                      onChange={(e) => setNewMill((p) => ({ ...p, name: e.target.value }))}
+                      className="mt-1 min-h-[40px] w-full rounded-lg border border-[var(--border-control)] bg-[var(--bg-surface)] px-3 text-sm text-[var(--ink-primary)]"
+                    />
+                  </div>
+                  <div>
+                    <label htmlFor="mill-region" className="block text-xs font-medium text-[var(--ink-secondary)]">
+                      City &amp; province
+                    </label>
+                    <input
+                      id="mill-region"
+                      type="text"
+                      required
+                      value={newMill.region}
+                      onChange={(e) => setNewMill((p) => ({ ...p, region: e.target.value }))}
+                      className="mt-1 min-h-[40px] w-full rounded-lg border border-[var(--border-control)] bg-[var(--bg-surface)] px-3 text-sm text-[var(--ink-primary)]"
+                    />
+                  </div>
+                  <div>
+                    <label htmlFor="mill-category" className="block text-xs font-medium text-[var(--ink-secondary)]">
+                      Material supplied
+                    </label>
+                    <select
+                      id="mill-category"
+                      value={newMill.category}
+                      onChange={(e) => {
+                        const cat = e.target.value as CreateSupplierPayload["material_category"];
+                        const defaultSpec =
+                          cat === "EVA_FOAM_SHEET"
+                            ? "45"
+                            : cat === "SPECIALTY_EVOH_RESIN"
+                              ? "32"
+                              : "180";
+                        const defaultPrice =
+                          cat === "EVA_FOAM_SHEET"
+                            ? "160000"
+                            : cat === "SPECIALTY_EVOH_RESIN"
+                              ? "25500"
+                              : "89500";
+                        setNewMill((p) => ({
+                          ...p,
+                          category: cat,
+                          specValue: defaultSpec,
+                          priceIdr: defaultPrice,
+                        }));
+                      }}
+                      className="mt-1 min-h-[40px] w-full rounded-lg border border-[var(--border-control)] bg-[var(--bg-surface)] px-3 text-sm text-[var(--ink-primary)]"
+                    >
+                      <option value="COMBED_COTTON_30S">Cotton fabric (Combed 30s, kg)</option>
+                      <option value="EVA_FOAM_SHEET">Shoe foam (EVA 45C, sheet)</option>
+                      <option value="SPECIALTY_EVOH_RESIN">Barrier resin (EVOH 32%, kg)</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label htmlFor="mill-price" className="block text-xs font-medium text-[var(--ink-secondary)]">
+                      Price per unit (Rp)
+                    </label>
+                    <input
+                      id="mill-price"
+                      type="number"
+                      min={100}
+                      required
+                      value={newMill.priceIdr}
+                      onChange={(e) => setNewMill((p) => ({ ...p, priceIdr: e.target.value }))}
+                      className="font-mono-tabular mt-1 min-h-[40px] w-full rounded-lg border border-[var(--border-control)] bg-[var(--bg-surface)] px-3 text-sm text-[var(--ink-primary)]"
+                    />
+                  </div>
+                  <div>
+                    <label htmlFor="mill-moq" className="block text-xs font-medium text-[var(--ink-secondary)]">
+                      Minimum order
+                    </label>
+                    <input
+                      id="mill-moq"
+                      type="number"
+                      min={1}
+                      required
+                      value={newMill.moqQty}
+                      onChange={(e) => setNewMill((p) => ({ ...p, moqQty: e.target.value }))}
+                      className="font-mono-tabular mt-1 min-h-[40px] w-full rounded-lg border border-[var(--border-control)] bg-[var(--bg-surface)] px-3 text-sm text-[var(--ink-primary)]"
+                    />
+                  </div>
+                  <div>
+                    <label htmlFor="mill-cap" className="block text-xs font-medium text-[var(--ink-secondary)]">
+                      Max ready stock
+                    </label>
+                    <input
+                      id="mill-cap"
+                      type="number"
+                      min={1}
+                      required
+                      value={newMill.maxCapacityQty}
+                      onChange={(e) => setNewMill((p) => ({ ...p, maxCapacityQty: e.target.value }))}
+                      className="font-mono-tabular mt-1 min-h-[40px] w-full rounded-lg border border-[var(--border-control)] bg-[var(--bg-surface)] px-3 text-sm text-[var(--ink-primary)]"
+                    />
+                  </div>
+                  <div>
+                    <label htmlFor="mill-lead" className="block text-xs font-medium text-[var(--ink-secondary)]">
+                      Delivery days
+                    </label>
+                    <input
+                      id="mill-lead"
+                      type="number"
+                      min={1}
+                      max={60}
+                      required
+                      value={newMill.leadDays}
+                      onChange={(e) => setNewMill((p) => ({ ...p, leadDays: e.target.value }))}
+                      className="font-mono-tabular mt-1 min-h-[40px] w-full rounded-lg border border-[var(--border-control)] bg-[var(--bg-surface)] px-3 text-sm text-[var(--ink-primary)]"
+                    />
+                  </div>
+                  <div>
+                    <label htmlFor="mill-spec" className="block text-xs font-medium text-[var(--ink-secondary)]">
+                      Spec ({newMill.category === "EVA_FOAM_SHEET" ? "Shore-C" : newMill.category === "SPECIALTY_EVOH_RESIN" ? "mol%" : "GSM"})
+                    </label>
+                    <input
+                      id="mill-spec"
+                      type="number"
+                      step="0.5"
+                      min={1}
+                      required
+                      value={newMill.specValue}
+                      onChange={(e) => setNewMill((p) => ({ ...p, specValue: e.target.value }))}
+                      className="font-mono-tabular mt-1 min-h-[40px] w-full rounded-lg border border-[var(--border-control)] bg-[var(--bg-surface)] px-3 text-sm text-[var(--ink-primary)]"
+                    />
+                  </div>
+                </div>
+
+                {addMillError ? (
+                  <p role="alert" className="mt-3 text-xs font-semibold text-[var(--crimson-ink)]">
+                    {addMillError}
+                  </p>
+                ) : null}
+
+                <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
+                  <label className="inline-flex items-center gap-2 text-xs text-[var(--ink-primary)]">
+                    <input
+                      type="checkbox"
+                      checked={newMill.hasTkdnCert}
+                      onChange={(e) => setNewMill((p) => ({ ...p, hasTkdnCert: e.target.checked }))}
+                      className="h-4 w-4"
+                    />
+                    <span>Has Indonesian TKDN certification</span>
+                  </label>
+                  <button
+                    type="submit"
+                    disabled={isSavingMill}
+                    className="btn-transition min-h-[44px] rounded-lg bg-[var(--teal-btn-bg)] px-5 text-sm font-semibold text-[var(--teal-btn-ink)] hover:bg-[var(--teal-btn-hover)] disabled:opacity-50"
+                  >
+                    {isSavingMill ? "Saving to Supabase..." : "Save local mill"}
+                  </button>
+                </div>
+              </form>
+            ) : null}
 
             {displayedSuppliers.length === 0 ? (
               <div className="p-6 text-sm leading-relaxed text-[var(--ink-secondary)]">
@@ -2823,6 +3166,130 @@ export function ProcurementConsole() {
             )}
           </section>
         ) : null}
+
+        {/* VIEW 4: PERSISTENT SUPABASE HISTORY */}
+        {dockView === "history" ? (
+          <section className="overflow-hidden rounded-xl border border-[var(--border-rule)] bg-[var(--bg-surface)] shadow-xs">
+            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--border-rule)] px-5 py-4 sm:px-6 sm:py-5">
+              <div>
+                <h2 className="text-base font-semibold text-[var(--ink-primary)]">
+                  Saved price checks ({runHistory.length})
+                </h2>
+                <p className="mt-0.5 text-xs text-[var(--ink-secondary)]">
+                  Stored in Supabase PostgreSQL for this browser session. Reloading the page keeps
+                  your full decision trail.
+                </p>
+              </div>
+              {isLiveBackend ? (
+                <button
+                  type="button"
+                  onClick={() => refreshHistory(sessionId)}
+                  className="btn-transition min-h-[40px] rounded-lg border border-[var(--border-control)] bg-[var(--bg-well)] px-3.5 text-xs font-semibold text-[var(--ink-primary)] hover:bg-[var(--bg-surface)]"
+                >
+                  Refresh list
+                </button>
+              ) : null}
+            </div>
+
+            {runHistory.length === 0 ? (
+              <div className="p-6 text-sm text-[var(--ink-secondary)]">
+                No saved checks in Supabase yet for this session. Run a{" "}
+                <button
+                  type="button"
+                  onClick={() => setDockView("workspace")}
+                  className="font-semibold text-[var(--teal)] underline"
+                >
+                  supplier price check
+                </button>{" "}
+                in Workspace and it will appear here automatically.
+              </div>
+            ) : (
+              <div className="divide-y divide-[var(--border-soft)]">
+                {runHistory.map((item) => {
+                  const stageLabel =
+                    item.lifecycleStage === "SAMPLE_CONFIRMED"
+                      ? "Sample confirmed"
+                      : item.lifecycleStage === "RENEGOTIATION_ESCALATED" && item.rfqCode
+                        ? "Mill unable to supply"
+                        : item.status === "DISPATCHED"
+                          ? "Sample requested"
+                          : item.status === "NO_DOMESTIC_SUBSTITUTE"
+                            ? "No local mill"
+                            : item.status === "INFEASIBLE"
+                              ? "Needs limit adjustment"
+                              : "Waiting for approval";
+
+                  const badgeTone =
+                    item.lifecycleStage === "SAMPLE_CONFIRMED" || item.status === "DISPATCHED"
+                      ? "border-[var(--teal)] bg-[var(--teal-tint-bg)] text-[var(--teal)]"
+                      : item.status === "WAITING_APPROVAL"
+                        ? "border-[var(--gold-border)] bg-[var(--gold-tint-bg)] text-[var(--gold-tint-ink)]"
+                        : "border-[var(--border-control)] bg-[var(--bg-well)] text-[var(--ink-secondary)]";
+
+                  return (
+                    <div
+                      key={item.runCode}
+                      className="flex flex-wrap items-center justify-between gap-4 p-5 sm:px-6"
+                    >
+                      <div className="min-w-0 flex-1">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="font-semibold text-[var(--ink-primary)]">
+                            {item.productName}
+                          </span>
+                          <span
+                            className={`rounded-md border px-2 py-0.5 text-[11px] font-semibold ${badgeTone}`}
+                          >
+                            {stageLabel}
+                          </span>
+                          {item.rfqCode ? (
+                            <span className="font-mono-tabular text-xs text-[var(--ink-secondary)]">
+                              {item.rfqCode}
+                            </span>
+                          ) : null}
+                        </div>
+                        <p className="mt-1 text-xs text-[var(--ink-secondary)]">
+                          USD {formatIdr(item.fxRateIdr)} · +{item.supplierPriceHikePct}% hike · +
+                          {item.importDelayDays}d delay
+                          {item.shockedMarginPct !== null && item.proposedMarginPct !== null
+                            ? ` · Margin ${item.shockedMarginPct.toFixed(1)}% -> ${item.proposedMarginPct.toFixed(1)}%`
+                            : ""}
+                          {item.approvedBy ? ` · Approved by ${item.approvedBy}` : ""}
+                        </p>
+                        {item.vendorReplySummary ? (
+                          <p className="mt-1.5 text-xs font-medium text-[var(--teal)]">
+                            {item.vendorReplySummary}
+                          </p>
+                        ) : null}
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-2">
+                        {item.pdfUrl ? (
+                          <a
+                            href={item.pdfUrl}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="btn-transition inline-flex min-h-[40px] items-center gap-1.5 rounded-lg border border-[var(--border-control)] bg-[var(--bg-surface)] px-3 text-xs font-semibold text-[var(--ink-primary)] hover:bg-[var(--bg-well)]"
+                          >
+                            <DocIcon className="h-3.5 w-3.5" />
+                            <span>PDF</span>
+                          </a>
+                        ) : null}
+                        <button
+                          type="button"
+                          disabled={loadingRunCode === item.runCode}
+                          onClick={() => handleOpenHistoryRun(item.runCode)}
+                          className="btn-transition min-h-[40px] rounded-lg bg-[var(--teal-btn-bg)] px-3.5 text-xs font-semibold text-[var(--teal-btn-ink)] hover:bg-[var(--teal-btn-hover)] disabled:opacity-50"
+                        >
+                          {loadingRunCode === item.runCode ? "Opening..." : "Open in workspace"}
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </section>
+        ) : null}
       </main>
 
       <footer className="no-print mx-auto w-full max-w-[1280px] px-4 pb-8 pt-2 text-xs text-[var(--ink-secondary)] sm:px-8 lg:px-10">
@@ -2846,7 +3313,8 @@ export function ProcurementConsole() {
             [
               { id: "workspace", label: "Workspace" },
               { id: "trace", label: `Activity (${activeRun?.traceSteps.length ?? 0})` },
-              { id: "suppliers", label: "Local mills" },
+              { id: "suppliers", label: `Local mills (${suppliers.length})` },
+              { id: "history", label: `History (${runHistory.length})` },
             ] as const
           ).map((item, idx) => {
             const active = dockView === item.id;

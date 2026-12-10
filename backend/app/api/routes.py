@@ -33,8 +33,10 @@ from app.db.repository import (
     fetch_bom_by_code,
     fetch_latest_fx,
     fetch_run_by_code,
+    fetch_runs_for_session,
     fetch_suppliers,
     insert_approver_policy,
+    insert_domestic_supplier,
     insert_fx_snapshot,
     record_vendor_reply_in_db,
     record_webhook_result,
@@ -51,6 +53,7 @@ from app.engine.costing import (
     optimize_split_allocation,
 )
 from app.schemas.procurement import (
+    CreateSupplierRequest,
     DispatchOut,
     FxBandPointOut,
     HitlDecisionRequest,
@@ -1241,6 +1244,246 @@ async def submit_hitl_decision(run_code: str, payload: HitlDecisionRequest) -> P
         trace_steps=refreshed["trace_steps"],
         agent_summary=f"Approved by {reviewer.name}. Sample request {rfq_code} sent.",
         dispatch=dispatch_out,
+    )
+
+
+_CATEGORY_DEFAULTS: dict[str, dict[str, str]] = {
+    "COMBED_COTTON_30S": {
+        "unit_of_measure": "kg",
+        "spec_metric_name": "Fabric Weight",
+        "spec_unit": "GSM",
+        "default_label": "Combed 30s Local Mill Knit",
+    },
+    "EVA_FOAM_SHEET": {
+        "unit_of_measure": "sheet",
+        "spec_metric_name": "Foam Hardness",
+        "spec_unit": "Shore-C",
+        "default_label": "High-Rebound EVA Sheet",
+    },
+    "SPECIALTY_EVOH_RESIN": {
+        "unit_of_measure": "kg",
+        "spec_metric_name": "Ethylene Content",
+        "spec_unit": "mol%",
+        "default_label": "Domestic EVOH Barrier Resin",
+    },
+}
+
+
+@router.post("/suppliers")
+def create_domestic_supplier(payload: CreateSupplierRequest) -> dict[str, Any]:
+    if payload.max_capacity_qty < payload.moq_qty:
+        raise HTTPException(
+            status_code=400,
+            detail="Max capacity must be greater than or equal to minimum order quantity (MOQ).",
+        )
+    meta = _CATEGORY_DEFAULTS[payload.material_category]
+    code = f"SUP-USR-{uuid.uuid4().hex[:5].upper()}"
+    name = payload.supplier_name.strip()
+    if "(Synthetic)" not in name and "(Custom)" not in name:
+        name = f"{name} (Custom)"
+    try:
+        row = insert_domestic_supplier(
+            supplier_code=code,
+            supplier_name=name,
+            region=payload.region.strip(),
+            material_category=payload.material_category,
+            material_label=(payload.material_label or meta["default_label"]).strip(),
+            unit_of_measure=meta["unit_of_measure"],
+            unit_price_idr=payload.unit_price_idr,
+            moq_qty=payload.moq_qty,
+            max_capacity_qty=payload.max_capacity_qty,
+            lead_days=payload.lead_days,
+            spec_metric_name=meta["spec_metric_name"],
+            spec_value=payload.spec_value,
+            spec_unit=meta["spec_unit"],
+            otd_rate_pct=payload.otd_rate_pct,
+            defect_rate_pct=payload.defect_rate_pct,
+            has_tkdn_cert=payload.has_tkdn_cert,
+            sample_lead_days=payload.sample_lead_days,
+        )
+        return {"supplier": row}
+    except Exception as exc:
+        raise HTTPException(status_code=503, detail=f"Could not save supplier to Supabase: {exc}") from exc
+
+
+@router.get("/runs")
+def list_session_runs(
+    session_id: str = Query(default="default", max_length=64),
+    limit: int = Query(default=20, ge=1, le=50),
+) -> dict[str, Any]:
+    try:
+        rows = fetch_runs_for_session(session_id, limit=limit)
+    except Exception as exc:
+        raise HTTPException(status_code=503, detail=f"Could not load run history: {exc}") from exc
+
+    items = []
+    for r in rows:
+        reply_json = r.get("vendor_reply_json") or {}
+        items.append(
+            {
+                "run_code": r["run_code"],
+                "bom_code": r["bom_code"],
+                "product_name": r["product_name"],
+                "factory_name": r["factory_name"],
+                "status": r["status"],
+                "lifecycle_stage": r["lifecycle_stage"],
+                "fx_rate_idr": float(r["fx_rate_idr"]),
+                "supplier_price_hike_pct": float(r["supplier_price_hike_pct"]),
+                "import_delay_days": int(r["import_delay_days"]),
+                "baseline_margin_pct": float(r["baseline_margin_pct"]) if r["baseline_margin_pct"] is not None else None,
+                "shocked_margin_pct": float(r["shocked_margin_pct"]) if r["shocked_margin_pct"] is not None else None,
+                "proposed_margin_pct": float(r["proposed_margin_pct"]) if r["proposed_margin_pct"] is not None else None,
+                "submitted_by": r["submitted_by"],
+                "approved_by": r["approved_by"],
+                "agent_summary": r["agent_summary"],
+                "rfq_code": r.get("rfq_code"),
+                "pdf_url": f"/api/runs/{r['run_code']}/pdf" if r.get("rfq_code") else None,
+                "vendor_reply_summary": reply_json.get("summary") if isinstance(reply_json, dict) else None,
+                "created_at": r["created_at"].isoformat() if r.get("created_at") else None,
+            }
+        )
+    return {"session_id": session_id, "runs": items}
+
+
+@router.get("/runs/{run_code}", response_model=ProcurementRunResponse)
+def get_single_run(run_code: str) -> ProcurementRunResponse:
+    run = fetch_run_by_code(run_code)
+    if not run:
+        raise HTTPException(status_code=404, detail=f"Run '{run_code}' not found.")
+
+    bom = fetch_bom_by_code(run["bom_code"])
+    if not bom:
+        raise HTTPException(status_code=404, detail="BOM not found.")
+
+    swappable_item = next(
+        (i for i in bom["items"] if i["origin_type"] == "IMPORTED" and not i["is_buyer_nominated"]),
+        None,
+    )
+    if not swappable_item:
+        raise HTTPException(status_code=400, detail="Swappable imported material not found.")
+
+    supplier_rows = fetch_suppliers(swappable_item["material_category"])
+    suppliers_by_code = {r["supplier_code"]: r for r in supplier_rows}
+    fx_rate = Decimal(str(run["fx_rate_idr"]))
+    hike_pct = Decimal(str(run["supplier_price_hike_pct"]))
+    margin_floor = Decimal(str(bom["target_margin_floor_pct"]))
+    bom_inputs = _to_bom_inputs(bom["items"])
+
+    shock = compute_bom_margin_shock(
+        batch_units=int(bom["batch_units"]),
+        selling_price_per_unit_idr=Decimal(str(bom["selling_price_per_unit_idr"])),
+        baseline_fx_idr=Decimal(str(bom["baseline_fx_idr"])),
+        shocked_fx_idr=fx_rate,
+        target_margin_floor_pct=margin_floor,
+        items=bom_inputs,
+        supplier_price_hike_pct=hike_pct,
+    )
+    fx_band = compute_fx_sensitivity_band(
+        batch_units=int(bom["batch_units"]),
+        selling_price_per_unit_idr=Decimal(str(bom["selling_price_per_unit_idr"])),
+        baseline_fx_idr=Decimal(str(bom["baseline_fx_idr"])),
+        target_margin_floor_pct=margin_floor,
+        items=bom_inputs,
+        supplier_price_hike_pct=hike_pct,
+        spot_fx_idr=fx_rate,
+    )
+
+    from app.engine.costing import AllocationLine, SplitAllocationResult
+
+    plan_lines: list[AllocationLine] = []
+    for a in run["allocations"]:
+        if a["supplier_code"] not in suppliers_by_code:
+            suppliers_by_code[a["supplier_code"]] = a
+        plan_lines.append(
+            AllocationLine(
+                supplier_code=a["supplier_code"],
+                supplier_name=a["supplier_name"],
+                region=a["region"],
+                allocated_qty=Decimal(str(a["allocated_qty"])),
+                unit_price_idr=Decimal(str(a["unit_price_idr"])),
+                subtotal_idr=Decimal(str(a["subtotal_idr"])),
+                spec_delta_pct=Decimal(str(a["spec_delta_pct"])),
+                lead_days=int(a["lead_days"]),
+                otd_rate_pct=Decimal(str(a["otd_rate_pct"])),
+                defect_rate_pct=Decimal(str(a["defect_rate_pct"])),
+            )
+        )
+
+    total_qty = sum((l.allocated_qty for l in plan_lines), Decimal("0.00"))
+    total_mat = sum((l.subtotal_idr for l in plan_lines), Decimal("0.00"))
+    proposed_cogs = (
+        Decimal(str(run["proposed_cogs_per_unit_idr"]))
+        if run.get("proposed_cogs_per_unit_idr") is not None
+        else Decimal("0.00")
+    )
+    proposed_margin = (
+        Decimal(str(run["proposed_margin_pct"]))
+        if run.get("proposed_margin_pct") is not None
+        else Decimal("0.00")
+    )
+    feasible = len(plan_lines) > 0 and run["status"] not in ("NO_DOMESTIC_SUBSTITUTE", "INFEASIBLE")
+    strategy = (
+        "NO_DOMESTIC_SUBSTITUTE"
+        if run["status"] == "NO_DOMESTIC_SUBSTITUTE"
+        else ("INFEASIBLE" if not feasible else ("SINGLE_MILL" if len(plan_lines) == 1 else "SPLIT_ORDER"))
+    )
+    hydrated_plan = SplitAllocationResult(
+        feasible=feasible,
+        strategy=strategy,
+        allocations=plan_lines,
+        total_allocated_qty=total_qty,
+        total_material_cost_idr=total_mat,
+        blended_unit_price_idr=(total_mat / total_qty).quantize(Decimal("0.01")) if total_qty > 0 else Decimal("0.00"),
+        max_delivery_days=max((l.lead_days for l in plan_lines), default=0),
+        proposed_cogs_per_unit_idr=proposed_cogs,
+        proposed_margin_pct=proposed_margin,
+        margin_recovered_pts=(proposed_margin - shock.shocked_margin_pct).quantize(Decimal("0.01")) if feasible else Decimal("0.00"),
+    )
+
+    disp = run.get("dispatch")
+    reply_json = (disp or {}).get("vendor_reply_json") or {}
+    dispatch_out = (
+        DispatchOut(
+            rfq_code=disp["rfq_code"],
+            pdf_url=disp["pdf_path"],
+            webhook_target=disp["webhook_target"],
+            webhook_status=disp["webhook_status"],
+            approved_by=run.get("approved_by") or "Manager",
+            approved_at=run.get("approved_at"),
+            lifecycle_stage=run["lifecycle_stage"],
+            vendor_payload_json=disp.get("vendor_payload_json") or {},
+            vendor_reply_summary=reply_json.get("summary") if isinstance(reply_json, dict) else None,
+        )
+        if disp
+        else None
+    )
+
+    first_payload = (run["trace_steps"][0].get("payload_json") or {}) if run["trace_steps"] else {}
+    return _build_run_response(
+        run_code=run["run_code"],
+        session_id=run["session_id"],
+        submitted_by=run["submitted_by"],
+        submitted_by_role=run["submitted_by_role"],
+        bom=bom,
+        swappable_item=swappable_item,
+        raw_signal_text=run["raw_signal_text"],
+        prompt_injection_detected=bool(run["prompt_injection_detected"]),
+        fx_rate_idr=fx_rate,
+        fx_breach_threshold_idr=settings.fx_breach_threshold_usd_idr,
+        supplier_price_hike_pct=hike_pct,
+        import_delay_days=int(run["import_delay_days"]),
+        status=run["status"],
+        lifecycle_stage=run["lifecycle_stage"],
+        replan_iteration=int(run["replan_iteration"]),
+        shock=shock,
+        fx_band=fx_band,
+        plan=hydrated_plan,
+        suppliers_by_code=suppliers_by_code,
+        active_constraints=run.get("active_constraints_json") or {},
+        trace_steps=run["trace_steps"],
+        agent_summary=run.get("agent_summary") or "",
+        dispatch=dispatch_out,
+        gemini_engine=first_payload.get("engine"),
     )
 
 

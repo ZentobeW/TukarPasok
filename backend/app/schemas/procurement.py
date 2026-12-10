@@ -65,6 +65,22 @@ class ShockRunRequest(BaseModel):
     pre_parsed_signal: PreParsedSignalInput | None = Field(default=None)
 
 
+class CreateSupplierRequest(BaseModel):
+    supplier_name: str = Field(..., min_length=2, max_length=120)
+    region: str = Field(..., min_length=2, max_length=80)
+    material_category: Literal["COMBED_COTTON_30S", "EVA_FOAM_SHEET", "SPECIALTY_EVOH_RESIN"]
+    material_label: str | None = Field(default=None, max_length=120)
+    unit_price_idr: Decimal = Field(..., gt=0)
+    moq_qty: Decimal = Field(..., gt=0)
+    max_capacity_qty: Decimal = Field(..., gt=0)
+    lead_days: int = Field(..., ge=1, le=90)
+    spec_value: Decimal = Field(..., gt=0)
+    sample_lead_days: int = Field(default=2, ge=1, le=30)
+    otd_rate_pct: Decimal = Field(default=Decimal("95.0"), ge=0, le=100)
+    defect_rate_pct: Decimal = Field(default=Decimal("1.0"), ge=0, le=100)
+    has_tkdn_cert: bool = Field(default=True)
+
+
 class SplitEditItem(BaseModel):
     supplier_code: str
     allocated_qty: Decimal = Field(..., ge=0)

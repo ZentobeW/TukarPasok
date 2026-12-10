@@ -1,4 +1,8 @@
-import type { FactoryBom } from "@/data/syntheticDataset";
+import {
+  SYNTHETIC_BOMS,
+  type DomesticSupplier,
+  type FactoryBom,
+} from "@/data/syntheticDataset";
 import type {
   AllocationLineItem,
   DispatchReceipt,
@@ -611,6 +615,212 @@ export async function extractSupplierFile(file: File): Promise<ExtractedFileSign
     engine: String(d.engine || "gemini-4-hydrogen"),
     latencyMs: Math.round(n(d.latency_ms)),
   };
+}
+
+export interface RunHistoryItem {
+  runCode: string;
+  bomCode: string;
+  productName: string;
+  factoryName: string;
+  status: string;
+  lifecycleStage: string;
+  fxRateIdr: number;
+  supplierPriceHikePct: number;
+  importDelayDays: number;
+  baselineMarginPct: number | null;
+  shockedMarginPct: number | null;
+  proposedMarginPct: number | null;
+  submittedBy: string;
+  approvedBy: string | null;
+  agentSummary: string | null;
+  rfqCode: string | null;
+  pdfUrl: string | null;
+  vendorReplySummary: string | null;
+  createdAt: string | null;
+}
+
+export interface CreateSupplierPayload {
+  supplier_name: string;
+  region: string;
+  material_category: "COMBED_COTTON_30S" | "EVA_FOAM_SHEET" | "SPECIALTY_EVOH_RESIN";
+  material_label?: string;
+  unit_price_idr: number;
+  moq_qty: number;
+  max_capacity_qty: number;
+  lead_days: number;
+  spec_value: number;
+  sample_lead_days?: number;
+  has_tkdn_cert: boolean;
+}
+
+function mapApiSupplier(s: Record<string, unknown>): DomesticSupplier {
+  return {
+    supplierCode: String(s.supplier_code || ""),
+    supplierName: String(s.supplier_name || ""),
+    region: String(s.region || ""),
+    materialCategory: String(s.material_category || ""),
+    materialLabel: String(s.material_label || ""),
+    specAliases: Array.isArray(s.spec_aliases) ? s.spec_aliases.map(String) : [],
+    unitOfMeasure: String(s.unit_of_measure || "kg"),
+    unitPriceIdr: n(s.unit_price_idr as number | string),
+    moqQty: n(s.moq_qty as number | string),
+    maxCapacityQty: n(s.max_capacity_qty as number | string),
+    leadDays: Math.round(n(s.lead_days as number | string)),
+    specMetricName: String(s.spec_metric_name || "Spec"),
+    specValue: n(s.spec_value as number | string),
+    specUnit: String(s.spec_unit || ""),
+    otdRatePct: n(s.otd_rate_pct as number | string),
+    defectRatePct: n(s.defect_rate_pct as number | string),
+    hasTkdnCert: Boolean(s.has_tkdn_cert),
+    sampleLeadDays: Math.round(n(s.sample_lead_days as number | string)) || 2,
+  };
+}
+
+export async function fetchSupabaseCatalog(sessionId: string): Promise<{
+  boms: FactoryBom[];
+  suppliers: DomesticSupplier[];
+} | null> {
+  try {
+    const res = await fetch(
+      `${API_BASE_URL}/api/boms?session_id=${encodeURIComponent(sessionId)}`,
+      { cache: "no-store" }
+    );
+    if (!res.ok) return null;
+    const d = await res.json();
+    const rawBoms: Array<Record<string, unknown>> = Array.isArray(d.boms) ? d.boms : [];
+    const rawSuppliers: Array<Record<string, unknown>> = Array.isArray(d.domestic_suppliers)
+      ? d.domestic_suppliers
+      : [];
+
+    const boms: FactoryBom[] = rawBoms.map((b) => {
+      const code = String(b.bom_code || "");
+      const template = SYNTHETIC_BOMS.find((sb) => sb.bomCode === code) ?? SYNTHETIC_BOMS[0];
+      const rawItems = Array.isArray(b.items) ? (b.items as Array<Record<string, unknown>>) : [];
+      return {
+        bomCode: code,
+        scenarioTag: template.scenarioTag,
+        factoryName: String(b.factory_name || template.factoryName),
+        factoryRegion: String(b.factory_region || template.factoryRegion),
+        productName: String(b.product_name || template.productName),
+        vertical: (String(b.vertical || template.vertical) as FactoryBom["vertical"]),
+        batchUnits: Math.round(n(b.batch_units as number | string)),
+        unitLabel: template.unitLabel,
+        sellingPricePerUnitIdr: n(b.selling_price_per_unit_idr as number | string),
+        baselineFxIdr: n(b.baseline_fx_idr as number | string),
+        targetMarginFloorPct: n(b.target_margin_floor_pct as number | string),
+        shipDeadlineDays: Math.round(n(b.ship_deadline_days as number | string)),
+        defaultShockNotice: template.defaultShockNotice,
+        defaultConstraintPreset: template.defaultConstraintPreset,
+        items: rawItems.map((it) => ({
+          skuCode: String(it.sku_code || ""),
+          materialName: String(it.material_name || ""),
+          materialCategory: String(it.material_category || ""),
+          originType: it.origin_type === "LOCAL" ? "LOCAL" : "IMPORTED",
+          isBuyerNominated: Boolean(it.is_buyer_nominated),
+          nominationNote: it.nomination_note ? String(it.nomination_note) : null,
+          unitOfMeasure: String(it.unit_of_measure || "kg"),
+          qtyPerBatch: n(it.qty_per_batch as number | string),
+          unitCostUsd:
+            it.unit_cost_usd !== null && it.unit_cost_usd !== undefined
+              ? n(it.unit_cost_usd as number | string)
+              : null,
+          unitCostIdr:
+            it.unit_cost_idr !== null && it.unit_cost_idr !== undefined
+              ? n(it.unit_cost_idr as number | string)
+              : null,
+          specMetricName: String(it.spec_metric_name || ""),
+          specTargetValue: n(it.spec_target_value as number | string),
+          specUnit: String(it.spec_unit || ""),
+          importLeadDays: Math.round(n(it.import_lead_days as number | string)) || 14,
+        })),
+      };
+    });
+
+    return {
+      boms: boms.length > 0 ? boms : SYNTHETIC_BOMS,
+      suppliers: rawSuppliers.map(mapApiSupplier),
+    };
+  } catch {
+    return null;
+  }
+}
+
+export async function fetchRunHistory(sessionId: string): Promise<RunHistoryItem[]> {
+  try {
+    const res = await fetch(
+      `${API_BASE_URL}/api/runs?session_id=${encodeURIComponent(sessionId)}`,
+      { cache: "no-store" }
+    );
+    if (!res.ok) return [];
+    const d = await res.json();
+    const rows: Array<Record<string, unknown>> = Array.isArray(d.runs) ? d.runs : [];
+    return rows.map((r) => ({
+      runCode: String(r.run_code || ""),
+      bomCode: String(r.bom_code || ""),
+      productName: String(r.product_name || ""),
+      factoryName: String(r.factory_name || ""),
+      status: String(r.status || ""),
+      lifecycleStage: String(r.lifecycle_stage || ""),
+      fxRateIdr: n(r.fx_rate_idr as number | string),
+      supplierPriceHikePct: n(r.supplier_price_hike_pct as number | string),
+      importDelayDays: Math.round(n(r.import_delay_days as number | string)),
+      baselineMarginPct:
+        r.baseline_margin_pct !== null && r.baseline_margin_pct !== undefined
+          ? n(r.baseline_margin_pct as number | string)
+          : null,
+      shockedMarginPct:
+        r.shocked_margin_pct !== null && r.shocked_margin_pct !== undefined
+          ? n(r.shocked_margin_pct as number | string)
+          : null,
+      proposedMarginPct:
+        r.proposed_margin_pct !== null && r.proposed_margin_pct !== undefined
+          ? n(r.proposed_margin_pct as number | string)
+          : null,
+      submittedBy: String(r.submitted_by || "Staff"),
+      approvedBy: r.approved_by ? String(r.approved_by) : null,
+      agentSummary: r.agent_summary ? String(r.agent_summary) : null,
+      rfqCode: r.rfq_code ? String(r.rfq_code) : null,
+      pdfUrl: r.pdf_url ? `${API_BASE_URL}${String(r.pdf_url)}` : null,
+      vendorReplySummary: r.vendor_reply_summary ? String(r.vendor_reply_summary) : null,
+      createdAt: r.created_at ? String(r.created_at) : null,
+    }));
+  } catch {
+    return [];
+  }
+}
+
+export async function fetchSingleRun(
+  runCode: string,
+  boms: FactoryBom[]
+): Promise<ProcurementRunState> {
+  const res = await fetch(`${API_BASE_URL}/api/runs/${encodeURIComponent(runCode)}`, {
+    cache: "no-store",
+  });
+  if (!res.ok) {
+    throw new Error(`Could not load run ${runCode} (HTTP ${res.status})`);
+  }
+  const data: ApiRunResponse = await res.json();
+  const matchedBom =
+    boms.find((b) => b.bomCode === data.bom_code) ??
+    SYNTHETIC_BOMS.find((b) => b.bomCode === data.bom_code) ??
+    SYNTHETIC_BOMS[0];
+  return mapApiRunToState(data, matchedBom);
+}
+
+export async function createLocalSupplier(
+  payload: CreateSupplierPayload
+): Promise<DomesticSupplier> {
+  const res = await fetch(`${API_BASE_URL}/api/suppliers`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw new Error(err.detail || `Could not save mill (HTTP ${res.status})`);
+  }
+  const d = await res.json();
+  return mapApiSupplier(d.supplier || {});
 }
 
 export async function resetLiveSession(sessionId: string): Promise<void> {

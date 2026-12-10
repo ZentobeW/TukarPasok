@@ -732,6 +732,121 @@ def record_vendor_reply_in_db(
         conn.commit()
 
 
+def fetch_runs_for_session(session_id: str, limit: int = 20) -> list[dict[str, Any]]:
+    with get_conn() as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                select
+                  r.run_code,
+                  r.session_id,
+                  b.bom_code,
+                  b.product_name,
+                  b.factory_name,
+                  r.status,
+                  r.lifecycle_stage,
+                  r.fx_rate_idr,
+                  r.supplier_price_hike_pct,
+                  r.import_delay_days,
+                  r.baseline_margin_pct,
+                  r.shocked_margin_pct,
+                  r.proposed_margin_pct,
+                  r.submitted_by,
+                  r.approved_by,
+                  r.agent_summary,
+                  r.created_at,
+                  d.rfq_code,
+                  d.webhook_status,
+                  d.vendor_reply_json
+                from public.procurement_runs r
+                join public.boms b on b.id = r.bom_id
+                left join lateral (
+                  select rfq_code, webhook_status, vendor_reply_json
+                  from public.rfq_dispatches
+                  where run_id = r.id
+                  order by id desc
+                  limit 1
+                ) d on true
+                where r.session_id = %s
+                order by r.created_at desc, r.id desc
+                limit %s
+                """,
+                (session_id, limit),
+            )
+            return [dict(r) for r in cur.fetchall()]
+
+
+def insert_domestic_supplier(
+    *,
+    supplier_code: str,
+    supplier_name: str,
+    region: str,
+    material_category: str,
+    material_label: str,
+    unit_of_measure: str,
+    unit_price_idr: Decimal,
+    moq_qty: Decimal,
+    max_capacity_qty: Decimal,
+    lead_days: int,
+    spec_metric_name: str,
+    spec_value: Decimal,
+    spec_unit: str,
+    otd_rate_pct: Decimal,
+    defect_rate_pct: Decimal,
+    has_tkdn_cert: bool,
+    sample_lead_days: int,
+) -> dict[str, Any]:
+    with get_conn() as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                insert into public.domestic_suppliers (
+                  supplier_code, supplier_name, region, material_category, material_label,
+                  spec_aliases, unit_of_measure, unit_price_idr, moq_qty, max_capacity_qty,
+                  lead_days, spec_metric_name, spec_value, spec_unit,
+                  otd_rate_pct, defect_rate_pct, has_tkdn_cert, sample_lead_days,
+                  is_active, is_synthetic
+                )
+                values (
+                  %s, %s, %s, %s, %s,
+                  array[%s]::text[], %s, %s, %s, %s,
+                  %s, %s, %s, %s,
+                  %s, %s, %s, %s,
+                  true, true
+                )
+                returning
+                  id, supplier_code, supplier_name, region, material_category,
+                  material_label, spec_aliases, unit_of_measure, unit_price_idr,
+                  moq_qty, max_capacity_qty, lead_days, spec_metric_name,
+                  spec_value, spec_unit, otd_rate_pct, defect_rate_pct,
+                  has_tkdn_cert, sample_lead_days, is_active, is_synthetic
+                """,
+                (
+                    supplier_code,
+                    supplier_name,
+                    region,
+                    material_category,
+                    material_label,
+                    material_label,
+                    unit_of_measure,
+                    unit_price_idr,
+                    moq_qty,
+                    max_capacity_qty,
+                    lead_days,
+                    spec_metric_name,
+                    spec_value,
+                    spec_unit,
+                    otd_rate_pct,
+                    defect_rate_pct,
+                    has_tkdn_cert,
+                    sample_lead_days,
+                ),
+            )
+            row = cur.fetchone()
+        conn.commit()
+    return dict(row)
+
+
 def reset_session_data(session_id: str) -> dict[str, int]:
     with get_conn() as conn:
         with conn.cursor() as cur:
