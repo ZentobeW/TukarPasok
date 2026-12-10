@@ -1,57 +1,91 @@
 # TukarPasok
 
-TukarPasok is a B2B digital e-procurement and FX-shock costing console for Indonesian mid-size factories. It parses untrusted supplier price-hike notices, excludes buyer-nominated materials from unauthorized swaps, recalculates Bill of Materials (BOM) unit costs deterministically, solves multi-vendor domestic substitution splits, and blocks outbound Sample-RFQ dispatches behind a separation-of-duties PostgreSQL Human-in-the-Loop (HITL) approval gate.
+TukarPasok is a B2B digital e-procurement and FX-shock costing console for Indonesian mid-size factories. It reads unstructured supplier price-hike notices (text, WhatsApp screenshots, or PDFs), excludes buyer-nominated materials from unauthorized swaps, recalculates Bill of Materials (BOM) unit costs deterministically, solves multi-vendor Indonesian mill splits, and gates outbound Sample-RFQ dispatches behind a separation-of-duties PostgreSQL Human-in-the-Loop (HITL) approval trigger.
 
 Built for Tech League 2026 (Software Development), GDGoC IPB University.
 
 ## 1. Key Features
 
-- **Three seeded scenarios with different outcomes:** The same pipeline (read notice, cost the shock, query mills, solve, lock for approval) reaches a different result per BOM:
-  - `BOM-GARMENT-01` (Nominated exclusion + split order): Excludes buyer-nominated trim (`NOM-ZIP-03`) from any swap and splits factory-controlled cotton fabric across two domestic mills.
-  - `BOM-FOOTWEAR-02` (Prompt-injection defense): The supplier notice contains an instruction to skip approval. It is flagged (regex guard plus Gemini's own classifier) and ignored; the approval lock holds regardless because it is enforced in the database, not in the prompt.
-  - `BOM-BEVERAGE-03` (No domestic substitute): No domestic mill makes the EVOH barrier resin, so the run ends in a renegotiation recommendation with a 3-scenario FX sensitivity band instead of a split.
-- **LLM for language, Python for numbers:** Gemini (`gemini-4-hydrogen`, falling back to `gemini-3.5-flash` when overloaded) turns the messy supplier notice into structured fields (price rise %, delay, FX rate, material, injection flag) and turns the manager's free-text rejection note into solver limits. Pure Python `decimal.Decimal` code (`backend/app/engine/costing.py`) does all Rupiah/USD math, the FX band, split-order solving, and smallest-relaxation suggestions. The pipeline order is fixed in `backend/app/api/routes.py`.
-- **Approval gate and separation of duties in the database:** A PostgreSQL `BEFORE UPDATE` trigger (`trg_enforce_hitl_before_dispatch`) only allows approval of a run in `WAITING_APPROVAL`, requires an `APPROVER` signature before `DISPATCHED`, and rejects approval by the person who submitted the run. The Sample-RFQ webhook is sent only after that transaction commits. Rejection constraints can be saved as standing approver policies applied automatically on future runs.
-- **Digital Sample-RFQ and vendor reply:** Approved runs move to `SAMPLE_REQUESTED` (physical swatch/lab-dip check before any bulk PO), generate a printable costing sheet, fire a Telegram/webhook notification (or a sandbox log when none is configured), and support a simulated mill reply (`SAMPLE_CONFIRMED`).
-- **Per-session demo isolation:** Each browser tab gets its own `session_id`, so concurrent judges do not reset each other's runs.
-- **Visible offline mode:** If the backend is unreachable, the frontend says so in a banner and labels each result with the engine that read the supplier message ("Gemini, live" or "pattern matching").
+- **Three seeded scenarios with distinct outcomes:** The same pipeline (read notice, cost the shock, query Supabase mills, solve split, lock for approval) reaches a different outcome per BOM:
+  - `BOM-GARMENT-01` (Nominated exclusion + split order): Excludes buyer-nominated trim (`NOM-ZIP-03`) from any swap and splits factory-controlled Combed 30s cotton fabric across Indonesian mills.
+  - `BOM-FOOTWEAR-02` (Prompt-injection defense): Untrusted supplier text trying to skip approval or auto-send a bulk PO is flagged (regex guard plus Gemini's security classifier) and ignored while the database approval lock holds.
+  - `BOM-BEVERAGE-03` (No domestic substitute): Zero domestic mills carry specialty EVOH barrier resin by default, so the run branches to an honest renegotiation recommendation and 3-scenario USD sensitivity band instead of fabricating a supplier.
+- **Multimodal screenshot & PDF reading (`POST /api/signals/extract-file`):** Staff can drag and drop a WhatsApp screenshot (PNG/JPG/WEBP) or scanned supplier PDF (up to 8 MB). Gemini transcribes the notice, extracts the USD rate, price increase %, and delay days, auto-selects the matching Production Order, and passes the parsed signal directly into costing (1 API call total). Ready-to-test demo files live in `docs/demo_assets/`.
+- **Live USD/IDR FX feed + editable alert threshold (`GET /api/fx/live`):** Automatically fetches live USD/IDR market spot rates (Open ER API / Frankfurter with safe fallback), records snapshots in Supabase `public.fx_snapshots`, and lets Staff or Managers edit the `FX alert (Rp)` threshold directly in the Workspace.
+- **LLM for language, Python for numbers:** Gemini (`gemini-4-hydrogen`, rotating automatically across `gemini-3.5-flash-lite`, `gemini-3.5-flash`, and `gemini-3.1-flash-lite` on `429` quota limits or `503` spikes) parses messy Bahasa Indonesia / English notices and Manager rejection notes. Pure Python `decimal.Decimal` code (`backend/app/engine/costing.py`) runs 100% of Rupiah/USD math, FX sensitivity bands, split-order solving, and smallest-relaxation suggestions.
+- **Database-enforced HITL & Maker-Checker lock:** A PostgreSQL `BEFORE UPDATE` trigger (`trg_enforce_hitl_before_dispatch`) requires `WAITING_APPROVAL` -> `APPROVED_BY_HUMAN` -> `DISPATCHED`, enforces an `APPROVER` signature, and blocks self-approval (the person who submitted the check cannot approve it). All 9 `public` tables in Supabase have Row Level Security (RLS) enabled.
+- **Two-way Telegram confirmation + real A4 PDF dispatch:** Once PostgreSQL commits Manager approval, TukarPasok sends the local mill split summary with interactive inline buttons (`Confirm sample (2d)` / `Unable to supply`) and attaches a ReportLab A4 PDF (`sendDocument`) to Telegram. Tapping a button on Telegram updates Supabase and refreshes the browser UI live (via local background `getUpdates` polling with zero ngrok needed, or `POST /api/webhooks/telegram` in cloud deployments).
+- **Live Supabase hydration, persistent `History` tab, and `+ Add local mill` CRUD:** Production orders and local mills hydrate from Supabase (`GET /api/boms`), browser sessions persist in `localStorage` so past checks remain reopenable in **`History`**, and users can add new Indonesian mills live (`POST /api/suppliers`) to see the solver immediately incorporate them.
+- **Manager-friendly Activity breakdown + judge Developer view:** Every step in **`Activity`** expands into plain business rows by default (`See breakdown`), with a 1-click **`Developer view`** switch to inspect tool names, latency, and raw JSON payloads during judging.
 
 ## 2. Tech Stack
 
 | Layer | Technology | Role |
 | --- | --- | --- |
-| Frontend | Next.js 15, React 19, TypeScript, Tailwind CSS v4 | Warm Industrial Ledger console with role switcher and light/dark toggle |
-| Backend API | Python 3.12+, FastAPI, Uvicorn, Pydantic v2 | REST endpoints |
-| LLM | `google-genai` (`models.generate_content` with JSON schema), `gemini-4-hydrogen` + `gemini-3.5-flash` fallback | Supplier-notice extraction, injection flag, manager-constraint translation |
-| Deterministic Engine | Python `decimal.Decimal` | Exact COGS math, FX-band sensitivity, split solver, relaxation advisor |
-| Database | PostgreSQL 16 / Supabase | BOM/mill catalog, `approver_policies`, and SQL-trigger HITL lock |
-| Document and Dispatch | ReportLab, HTTPX | Sample-RFQ costing PDF and Telegram/webhook dispatch |
+| Frontend | Next.js 15, React 19, TypeScript, Tailwind CSS v4 | Deep Teal & Gold operational console (`Poppins` + `IBM Plex Mono`), Light/Dark toggle, A4 print layout |
+| Backend API | Python 3.12+, FastAPI, Uvicorn, Pydantic v2 | REST API, multipart upload, Telegram background sync |
+| Multimodal LLM | `google-genai` (`models.generate_content`, JSON schema) | `gemini-4-hydrogen` + multi-model fallback chain for text, screenshots, PDFs, and Indonesian constraints |
+| Deterministic Engine | Python `decimal.Decimal` | Exact COGS math, 3-scenario FX sensitivity, split-order solver, smallest-relaxation advisor |
+| Database | PostgreSQL 16 / Supabase (Transaction Pooler `:6543`) | BOMs, domestic mills, persistent run history, `approver_policies`, RLS, and SQL-trigger HITL lock |
+| Document & Dispatch | ReportLab, HTTPX, Telegram Bot API | A4 Sample-RFQ PDF generation, live FX fetch, two-way Telegram inline buttons |
 
 ## 3. System Prerequisites
 
 - Node.js 20+ and npm 10+
 - Python 3.12+
-- PostgreSQL 16+ (local Docker or Supabase)
-- Google Gemini API key (optional for running the interactive frontend demo or deterministic backend tests)
+- PostgreSQL 16+ (Supabase Transaction/Session Pooler or local Docker)
+- Google Gemini API key (optional for running offline fallback mode or `pytest` unit tests)
+- Optional Telegram Bot token from `@BotFather` for live two-way Telegram dispatch
 
 ## 4. Environment Variables
 
-Copy `.env.example` to `.env` before starting the backend:
+Copy `.env.example` to `.env` before starting the backend (never commit `.env`):
 
 | Variable | Required | Description |
 | --- | --- | --- |
-| `DATABASE_URL` | Yes (backend) | PostgreSQL connection URI |
-| `GEMINI_API_KEY` | Yes (live LLM) | Google AI Studio API key for `google-genai` |
-| `GEMINI_MODEL` | No | Defaults to `gemini-4-hydrogen` |
-| `GEMINI_FALLBACK_MODEL` | No | Used when the primary model is overloaded (429/503); defaults to `gemini-3.5-flash`, empty disables |
-| `FX_FALLBACK_USD_IDR` | No | Fallback USD/IDR benchmark (`18417.00`) |
-| `FX_BREACH_THRESHOLD_USD_IDR` | No | Alert trigger rate (`18350.00`) |
-| `TELEGRAM_BOT_TOKEN` | No | Optional bot token for live RFQ webhook dispatch |
-| `TELEGRAM_DEMO_CHAT_ID` | No | Optional chat ID for dispatched Sample-RFQs |
-| `WEBHOOK_FALLBACK_URL` | No | Optional HTTP webhook receiver |
-| `NEXT_PUBLIC_API_URL` | No | FastAPI URL. If unreachable, the frontend shows an "Offline demo mode" banner and uses a local pattern-matching engine without AI |
+| `DATABASE_URL` | Yes (backend) | Supabase Pooler (`:6543` / `:5432`) or local PostgreSQL URI (`sslmode=require` and `prepare_threshold=None` are applied automatically for Supabase) |
+| `GEMINI_API_KEY` | Yes (live AI) | Google AI Studio API key for `google-genai` |
+| `GEMINI_MODEL` | No | Primary model, defaults to `gemini-4-hydrogen` |
+| `GEMINI_FALLBACK_MODEL` | No | First fallback on 429/503, defaults to `gemini-3.5-flash-lite` |
+| `GEMINI_SECONDARY_FALLBACK_MODELS` | No | Additional quota-rotation models (`gemini-3.5-flash,gemini-3.1-flash-lite`) |
+| `FX_FALLBACK_USD_IDR` | No | Offline USD/IDR fallback rate (`18417.00`) |
+| `FX_BREACH_THRESHOLD_USD_IDR` | No | Default FX alert threshold (`18350.00`, also editable live in the UI) |
+| `TELEGRAM_BOT_TOKEN` | No | Bot token for outbound Sample-RFQ + A4 PDF and two-way inline button sync |
+| `TELEGRAM_DEMO_CHAT_ID` | No | Target Telegram DM or group chat ID (auto-detected if unset after tapping Start) |
+| `WEBHOOK_FALLBACK_URL` | No | Optional HTTP webhook fallback URL |
+| `BACKEND_CORS_ORIGINS` | No | Allowed frontend origins (default `http://localhost:3000`) |
+| `NEXT_PUBLIC_API_URL` | No | FastAPI base URL (default `http://localhost:8000`) |
 
 ## 5. Getting Started
+
+### Initialize Supabase (or Local Docker Postgres)
+
+Option A: **Supabase** (set `DATABASE_URL` in `.env`, then run the bootstrap script or paste `database/supabase_setup.sql` in Supabase SQL Editor):
+
+```bash
+cd backend
+python -m venv .venv
+# PowerShell: .\.venv\Scripts\Activate.ps1
+# Bash:       source .venv/bin/activate
+pip install --prefer-binary -r requirements.txt
+python scripts/init_db.py
+```
+
+Option B: **Local Docker PostgreSQL**:
+
+```bash
+docker compose up -d db
+```
+
+### Run Backend Tests & API Server
+
+```bash
+# From repo root (with backend/.venv active)
+pytest backend/tests -v
+uvicorn app.main:app --app-dir backend --reload --port 8000
+```
+
+Verify health at `http://localhost:8000/api/health` and OpenAPI docs at `http://localhost:8000/docs`.
 
 ### Run the Frontend Console
 
@@ -61,52 +95,54 @@ npm install
 npm run dev
 ```
 
-Open `http://localhost:3000`. The console opens in zero-login synthetic demo mode.
+Open `http://localhost:3000`. The footer shows `Connected: Supabase + gemini-4-hydrogen` when live, or an explicit `Offline demo mode` banner if the backend is stopped.
 
-### Run the Backend and Deterministic Engine Tests
+## 6. Key API Endpoints
 
-For an existing database (for example Supabase) created before the latest schema changes, apply the files in `database/migrations/` in numeric order. A fresh `docker compose` database already includes them through `schema.sql`.
+| Method | Endpoint | Purpose |
+| --- | --- | --- |
+| `GET` | `/api/health` | Verifies Supabase connection, 9-table schema readiness, and Gemini config |
+| `GET` | `/api/fx/live` | Fetches live USD/IDR spot rate, saves snapshot to Supabase, evaluates alert threshold |
+| `GET` | `/api/boms` | Returns BOMs, line items, active Indonesian mills, and session policies from Supabase |
+| `POST` | `/api/suppliers` | Adds a new custom Indonesian mill directly to Supabase `public.domestic_suppliers` |
+| `POST` | `/api/signals/extract-file` | Multimodal Gemini extraction for uploaded PNG/JPG/WEBP screenshots and PDFs |
+| `POST` | `/api/shocks/run` | Runs costing shock, split optimization, and persists run + Activity steps to Supabase |
+| `GET` | `/api/runs` | Lists persisted runs for the current browser session |
+| `GET` | `/api/runs/{run_code}` | Hydrates a saved run back into the Workspace |
+| `GET` | `/api/runs/{run_code}/status` | Live polling endpoint for two-way Telegram confirmation updates |
+| `POST` | `/api/runs/{run_code}/hitl` | Processes Manager `APPROVE`, `APPROVE_WITH_EDIT`, or `REJECT_WITH_CONSTRAINT` |
+| `GET` | `/api/runs/{run_code}/pdf` | Streams generated ReportLab A4 Sample Request PDF |
+| `POST` | `/api/webhooks/telegram` | Receives Telegram inline-button callback updates in cloud deployments |
+| `POST` | `/api/demo/reset` | Clears transient runs and policies for the current `session_id` |
 
-```bash
-docker compose up -d db
+## 7. Quick Demo Walkthrough
 
-cd backend
-python -m venv .venv
-# PowerShell: .\.venv\Scripts\Activate.ps1
-# Bash:       source .venv/bin/activate
-pip install -r requirements.txt
-pytest -v
-uvicorn app.main:app --reload --port 8000
-```
+1. **Staff submits a price check (text or screenshot/PDF):** Stay in **`Staff`** role, paste a supplier notice or drag `docs/demo_assets/sample-whatsapp-price-hike.png` onto the message box. TukarPasok reads it with Gemini, protects buyer-nominated trim `NOM-ZIP-03`, proposes a 2-mill split, and locks at `Waiting for approval`.
+2. **Manager requests changes in Bahasa Indonesia:** Switch to **`Manager`**, click **`Request changes`**, and enter `"Tolak PT Sinar Benang Nusantara, max selisih GSM 2%, kirim max 7 hari"`. Gemini updates the solver bounds and recalculates a compliant split.
+3. **Approve & live two-way Telegram confirmation:** Click **`Approve & request samples`**. PostgreSQL validates `trg_enforce_hitl_before_dispatch`, sends the mill split + A4 PDF + inline buttons to Telegram, and tapping **`Confirm sample (2d)`** on Telegram updates the web screen live to **`Sample delivery confirmed`**.
+4. **Custom mill & persistent history:** Open **`Local mills`** -> click **`+ Add local mill`** to add a new mill into Supabase and immediately see it win the next split. Refresh the page and reopen any prior check from **`History`**.
+5. **Edge-case checks:** Test `BOM-FOOTWEAR-02` for prompt-injection defense and `BOM-BEVERAGE-03` for honest zero-domestic-substitute escalation.
 
-## 6. Usage Example
+## 8. Demo Personas & Synthetic Data Notice
 
-1. The console opens as **PPIC Operator**. Select `BOM-GARMENT-01` and run the price check. The run excludes buyer-nominated `NOM-ZIP-03`, computes the 3-scenario FX sensitivity strip, proposes a 2-mill split, and locks at `WAITING_APPROVAL`. Approval buttons are disabled for the Operator.
-2. Switch to **Approver** in the header. Click **Reject with constraint**, fill `"Tolak PT Sinar Benang Nusantara, max selisih GSM 2%, kirim max 7 hari, utamakan Jawa Barat"`, keep **Save as standing approver policy rule** checked, and click **Reject & Re-Plan**.
-3. Test **Test infeasible + relaxation (2d)** to see the solver identify the blocking lead-time constraint and offer a one-click smallest relaxation (`6 days`).
-4. As Manager, approve to clear the HITL trigger, simulate the mill's reply to confirm sample tracking, and open the Sample-RFQ sheet. A run submitted by the Manager cannot be approved by the Manager (separation of duties); submit it as Operator first.
-5. Switch to `BOM-FOOTWEAR-02` to verify prompt-injection quarantine, and `BOM-BEVERAGE-03` to verify the zero-domestic-substitute renegotiation branch.
+- **Access:** No login required. Toggle between **Staff** (`Rina Wulandari`, submits checks) and **Manager** (`Budi Santoso`, approves or requests changes) in the header. Identities are assigned server-side and self-approval is blocked at both API and PostgreSQL trigger levels.
+- **Synthetic Data Notice:** All factories, suppliers, BOM costs, OTD/defect figures, and demo files in `docs/demo_assets/` are synthetic demonstration data (`Data sintetis untuk demonstrasi`) in compliance with Tech League 2026 Guidebook Section 07 Rule 9.
 
-## 7. Demo Credentials
-
-- **Access:** No login required. Two demo personas can be toggled in the header: **Rina Wulandari (PPIC Operator)** submits runs and **Budi Santoso (Procurement Manager)** approves them. The browser only chooses the persona; the server assigns the name, and the database rejects self-approval. In production these identities would come from real logins.
-- **Synthetic Data Notice:** All factories, suppliers, BOM costs, OTD/defect figures, and contacts are synthetic demonstration data (`Data sintetis untuk demonstrasi`) in compliance with Tech League 2026 Guidebook Section 07 Rule 9.
-
-## 8. Repository Structure
+## 9. Repository Structure
 
 ```text
 TukarPasok/
-├── DESIGN.md              # Warm Industrial Ledger visual system and verified WCAG AA palette
-├── README.md              # Project overview and setup instructions
-├── docker-compose.yml     # Local PostgreSQL 16 with auto-loaded schema and seed
-├── database/              # schema.sql (HITL + separation-of-duties trigger), seed.sql, migrations/ for existing DBs
-├── backend/               # FastAPI API, Gemini tool contracts, Decimal costing engine, pytest suite
-├── frontend/              # Next.js 15 TypeScript operational console
-└── docs/                  # Architecture spec, 28-day roadmap, ID proposal outline, compliance checklist
+├── DESIGN.md               # Deep Teal & Gold visual system and verified WCAG AA contrast tokens
+├── README.md               # Project overview, API reference, and setup guide
+├── docker-compose.yml      # Local PostgreSQL 16 with auto-loaded schema and seed
+├── database/               # schema.sql (RLS + HITL trigger), seed.sql, supabase_setup.sql, migrations/
+├── backend/                # FastAPI API, Gemini multimodal orchestrator, Decimal engine, Telegram sync, PDF builder, pytest
+├── frontend/               # Next.js 15 TypeScript console (Workspace, Activity, Local mills, History)
+└── docs/                   # Architecture spec, roadmap, proposal outline, compliance checklist, demo_assets/
 ```
 
-## 9. License and Acknowledgments
+## 10. License and Acknowledgments
 
 - **License:** MIT License (`LICENSE`).
 - **AI Assistance Declaration:** Developed by the team with AI-assisted coding, design review, debugging, and documentation tools, declared in the official *Surat Pernyataan Orisinalitas* and *Pitch Deck* per Tech League 2026 guidelines.
-- **Acknowledgments:** Built for Tech League 2026 by GDGoC IPB University using Google Gemini (`google-genai`), FastAPI, Next.js, and PostgreSQL.
+- **Acknowledgments:** Built for Tech League 2026 by GDGoC IPB University using Google Gemini (`google-genai`), FastAPI, Next.js, Supabase PostgreSQL, and Telegram Bot API.
