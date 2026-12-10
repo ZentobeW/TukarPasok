@@ -33,6 +33,7 @@ from app.db.repository import (
     insert_fx_snapshot,
     record_vendor_reply_in_db,
     record_webhook_result,
+    RunNotAwaitingApproval,
     reset_session_data,
     update_run_replan,
 )
@@ -616,6 +617,19 @@ async def submit_hitl_decision(run_code: str, payload: HitlDecisionRequest) -> P
     if not run:
         raise HTTPException(status_code=404, detail=f"Run '{run_code}' not found.")
 
+    # Approvals only apply to a plan locked at the HITL gate; change requests also
+    # apply to an infeasible plan (relaxation). Anything else is already decided.
+    allowed_statuses = (
+        {"WAITING_APPROVAL", "INFEASIBLE"}
+        if payload.action == "REJECT_WITH_CONSTRAINT"
+        else {"WAITING_APPROVAL"}
+    )
+    if run["status"] not in allowed_statuses:
+        raise HTTPException(
+            status_code=409,
+            detail=f"Run '{run_code}' is {run['status']}; {payload.action} is not allowed in this state.",
+        )
+
     bom = fetch_bom_by_code(run["bom_code"])
     if not bom:
         raise HTTPException(status_code=404, detail="BOM not found.")
@@ -970,6 +984,11 @@ async def submit_hitl_decision(run_code: str, payload: HitlDecisionRequest) -> P
         )
     except psycopg.errors.RaiseException as exc:
         raise HTTPException(status_code=403, detail=str(exc)) from exc
+    except RunNotAwaitingApproval as exc:
+        raise HTTPException(
+            status_code=409,
+            detail=f"Run '{run_code}' was already decided by another request.",
+        ) from exc
 
     # 2. Only after the approval is committed, send the Sample-RFQ to the mills.
     t_hook = time.perf_counter()

@@ -493,6 +493,10 @@ def update_run_replan(
         conn.commit()
 
 
+class RunNotAwaitingApproval(Exception):
+    """Raised when an approval targets a run that is no longer WAITING_APPROVAL."""
+
+
 def approve_and_dispatch_in_db(
     *,
     run_id: int,
@@ -558,7 +562,7 @@ def approve_and_dispatch_in_db(
                   approved_at = %s,
                   proposed_cogs_per_unit_idr = coalesce(%s, proposed_cogs_per_unit_idr),
                   proposed_margin_pct = coalesce(%s, proposed_margin_pct)
-                where id = %s
+                where id = %s and status = 'WAITING_APPROVAL'
                 """,
                 (
                     hitl_decision,
@@ -571,6 +575,10 @@ def approve_and_dispatch_in_db(
                     run_id,
                 ),
             )
+            if cur.rowcount != 1:
+                # Another request approved it first, or it left WAITING_APPROVAL.
+                conn.rollback()
+                raise RunNotAwaitingApproval(run_id)
 
             # Step 2: Transition APPROVED_BY_HUMAN -> DISPATCHED (enforced by PostgreSQL trigger!)
             cur.execute(
