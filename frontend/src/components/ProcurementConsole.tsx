@@ -379,6 +379,7 @@ export function ProcurementConsole() {
   });
 
   const [backendError, setBackendError] = useState<string | null>(null);
+  const [backendChecked, setBackendChecked] = useState<boolean>(false);
   const [isRetryingBackend, setIsRetryingBackend] = useState<boolean>(false);
 
   const timersRef = useRef<number[]>([]);
@@ -386,7 +387,9 @@ export function ProcurementConsole() {
   useEffect(() => {
     let active = true;
     fetchBackendHealth().then((health) => {
-      if (active) setBackendHealth(health);
+      if (!active) return;
+      setBackendHealth(health);
+      setBackendChecked(true);
     });
     setIsFetchingFx(true);
     fetchLiveFxRate()
@@ -1367,7 +1370,7 @@ export function ProcurementConsole() {
         tabIndex={-1}
         className="no-print mx-auto w-full max-w-[1280px] flex-1 px-4 py-6 sm:px-8 lg:px-10 lg:py-7"
       >
-        {!isLiveBackend || backendError ? (
+        {backendChecked && (!isLiveBackend || backendError) ? (
           <div
             role="status"
             className="mb-5 flex flex-wrap items-start justify-between gap-3 rounded-lg border border-[var(--gold-border)] bg-[var(--gold-tint-bg)] p-4 text-sm text-[var(--gold-ink)]"
