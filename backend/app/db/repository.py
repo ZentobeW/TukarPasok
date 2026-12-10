@@ -623,6 +623,45 @@ def approve_and_dispatch_in_db(
     return approved_at
 
 
+def record_webhook_result(
+    *,
+    run_id: int,
+    rfq_code: str,
+    webhook_target: str,
+    webhook_status: str,
+    trace_step: dict[str, Any],
+) -> None:
+    """Stores the outcome of the Sample-RFQ webhook, sent after approval was committed."""
+    with get_conn() as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                update public.rfq_dispatches
+                set webhook_target = %s, webhook_status = %s
+                where run_id = %s and rfq_code = %s
+                """,
+                (webhook_target, webhook_status, run_id, rfq_code),
+            )
+            cur.execute(
+                """
+                insert into public.agent_trace_steps (
+                  run_id, step_order, step_type, tool_name, summary, payload_json, latency_ms
+                )
+                values (%s, %s, %s, %s, %s, %s, %s)
+                """,
+                (
+                    run_id,
+                    trace_step["step_order"],
+                    trace_step["step_type"],
+                    trace_step.get("tool_name"),
+                    trace_step["summary"],
+                    Jsonb(_to_json_safe(trace_step.get("payload_json", {}))),
+                    int(trace_step.get("latency_ms", 0)),
+                ),
+            )
+        conn.commit()
+
+
 def record_vendor_reply_in_db(
     *,
     run_id: int,

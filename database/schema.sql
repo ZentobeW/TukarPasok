@@ -221,7 +221,7 @@ create table if not exists public.rfq_dispatches (
   rfq_code text not null unique,
   pdf_path text not null,
   webhook_target text not null,
-  webhook_status text not null check (webhook_status in ('SENT', 'SANDBOX_LOGGED', 'FAILED')),
+  webhook_status text not null check (webhook_status in ('PENDING', 'SENT', 'SANDBOX_LOGGED', 'FAILED')),
   vendor_payload_json jsonb not null default '{}'::jsonb,
   vendor_reply_json jsonb,
   dispatched_at timestamptz not null default now()

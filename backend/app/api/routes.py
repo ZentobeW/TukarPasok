@@ -32,6 +32,7 @@ from app.db.repository import (
     insert_approver_policy,
     insert_fx_snapshot,
     record_vendor_reply_in_db,
+    record_webhook_result,
     reset_session_data,
     update_run_replan,
 )
@@ -931,38 +932,24 @@ async def submit_hitl_decision(run_code: str, payload: HitlDecisionRequest) -> P
         ],
     }
 
-    webhook_res = await dispatch_sample_rfq_webhook(vendor_payload)
     pdf_url = f"/api/runs/{run_code}/pdf"
 
     decision_label = "APPROVED_WITH_EDIT" if payload.action == "APPROVE_WITH_EDIT" else "APPROVED"
-    new_steps = [
-        {
-            "step_order": next_step_order,
-            "step_type": "HUMAN_DECISION",
-            "tool_name": "submit_hitl_decision",
-            "summary": f"{payload.reviewer_name} approved the local mill split ({decision_label}).",
-            "payload_json": {
-                "reviewer": payload.reviewer_name,
-                "role": payload.reviewer_role,
-                "decision": decision_label,
-            },
-            "latency_ms": 2,
+    decision_step = {
+        "step_order": next_step_order,
+        "step_type": "HUMAN_DECISION",
+        "tool_name": "submit_hitl_decision",
+        "summary": f"{payload.reviewer_name} approved the local mill split ({decision_label}).",
+        "payload_json": {
+            "reviewer": payload.reviewer_name,
+            "role": payload.reviewer_role,
+            "decision": decision_label,
         },
-        {
-            "step_order": next_step_order + 1,
-            "step_type": "DISPATCH",
-            "tool_name": "stage_sample_rfq_dispatch",
-            "summary": f"Sent sample request {rfq_code} via {webhook_res['webhook_target']} ({webhook_res['webhook_status']}).",
-            "payload_json": {
-                "rfq_code": rfq_code,
-                "webhook_target": webhook_res["webhook_target"],
-                "webhook_status": webhook_res["webhook_status"],
-                "lifecycle_stage": "SAMPLE_REQUESTED",
-            },
-            "latency_ms": 18,
-        },
-    ]
+        "latency_ms": 2,
+    }
 
+    # 1. Commit the approval first. The PostgreSQL HITL trigger validates the
+    #    DISPATCHED transition here; nothing leaves the system if it rejects.
     try:
         approved_at = approve_and_dispatch_in_db(
             run_id=int(run["id"]),
@@ -976,13 +963,44 @@ async def submit_hitl_decision(run_code: str, payload: HitlDecisionRequest) -> P
             next_iteration=next_iteration,
             rfq_code=rfq_code,
             pdf_path=pdf_url,
-            webhook_target=webhook_res["webhook_target"],
-            webhook_status=webhook_res["webhook_status"],
+            webhook_target="PENDING",
+            webhook_status="PENDING",
             vendor_payload=vendor_payload,
-            new_trace_steps=new_steps,
+            new_trace_steps=[decision_step],
         )
     except psycopg.errors.RaiseException as exc:
         raise HTTPException(status_code=403, detail=str(exc)) from exc
+
+    # 2. Only after the approval is committed, send the Sample-RFQ to the mills.
+    t_hook = time.perf_counter()
+    try:
+        webhook_res = await dispatch_sample_rfq_webhook(vendor_payload)
+    except Exception as exc:
+        webhook_res = {
+            "webhook_target": f"DISPATCH_ERROR: {str(exc).splitlines()[0][:120]}",
+            "webhook_status": "FAILED",
+        }
+    hook_ms = max(1, int((time.perf_counter() - t_hook) * 1000))
+
+    record_webhook_result(
+        run_id=int(run["id"]),
+        rfq_code=rfq_code,
+        webhook_target=webhook_res["webhook_target"],
+        webhook_status=webhook_res["webhook_status"],
+        trace_step={
+            "step_order": next_step_order + 1,
+            "step_type": "DISPATCH",
+            "tool_name": "stage_sample_rfq_dispatch",
+            "summary": f"Sent sample request {rfq_code} via {webhook_res['webhook_target']} ({webhook_res['webhook_status']}).",
+            "payload_json": {
+                "rfq_code": rfq_code,
+                "webhook_target": webhook_res["webhook_target"],
+                "webhook_status": webhook_res["webhook_status"],
+                "lifecycle_stage": "SAMPLE_REQUESTED",
+            },
+            "latency_ms": hook_ms,
+        },
+    )
 
     refreshed = fetch_run_by_code(run_code) or run
     # Build plan-like object from final lines for clean response serialization
