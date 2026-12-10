@@ -492,6 +492,50 @@ export async function triggerLiveVendorReply(runCode: string): Promise<{
   return res.json();
 }
 
+export interface ExtractedFileSignal {
+  filename: string;
+  mimeType: string;
+  extractedText: string;
+  fxRateIdr: number | null;
+  supplierPriceHikePct: number;
+  importDelayDays: number;
+  materialMentioned: string;
+  suggestedBomCode: string | null;
+  promptInjectionDetected: boolean;
+  shortSummary: string;
+  engine: string;
+  latencyMs: number;
+}
+
+export async function extractSupplierFile(file: File): Promise<ExtractedFileSignal> {
+  const form = new FormData();
+  form.append("file", file);
+
+  const res = await fetch(`${API_BASE_URL}/api/signals/extract-file`, {
+    method: "POST",
+    body: form,
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw new Error(err.detail || `Could not read file (HTTP ${res.status})`);
+  }
+  const d = await res.json();
+  return {
+    filename: String(d.filename || file.name),
+    mimeType: String(d.mime_type || file.type),
+    extractedText: String(d.extracted_text || ""),
+    fxRateIdr: d.fx_rate_idr !== null && d.fx_rate_idr !== undefined ? n(d.fx_rate_idr) : null,
+    supplierPriceHikePct: n(d.supplier_price_hike_pct),
+    importDelayDays: Math.max(0, Math.round(n(d.import_delay_days))),
+    materialMentioned: String(d.material_mentioned || ""),
+    suggestedBomCode: d.suggested_bom_code ? String(d.suggested_bom_code) : null,
+    promptInjectionDetected: Boolean(d.prompt_injection_detected),
+    shortSummary: String(d.short_summary || ""),
+    engine: String(d.engine || "gemini-4-hydrogen"),
+    latencyMs: Math.round(n(d.latency_ms)),
+  };
+}
+
 export async function resetLiveSession(sessionId: string): Promise<void> {
   await fetch(
     `${API_BASE_URL}/api/demo/reset?session_id=${encodeURIComponent(sessionId)}`,

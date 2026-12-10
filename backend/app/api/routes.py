@@ -10,12 +10,15 @@ import time
 import uuid
 from typing import Any
 
-from fastapi import APIRouter, HTTPException, Query, Response
+from fastapi import APIRouter, File, HTTPException, Query, Response, UploadFile
 import psycopg
 
 from app.agent.orchestrator import (
+    ALLOWED_UPLOAD_MIMES,
+    MAX_UPLOAD_BYTES,
     get_orchestrator_metadata,
     parse_manager_constraint,
+    parse_supplier_document,
     parse_supplier_signal,
 )
 from app.config import settings
@@ -303,6 +306,78 @@ def get_live_fx(
         "source": live_data["source"],
         "live": bool(live_data["live"]),
         "captured_at": live_data["captured_at"],
+    }
+
+
+@router.post("/signals/extract-file")
+async def extract_supplier_file(file: UploadFile = File(...)) -> dict[str, Any]:
+    """Reads an uploaded WhatsApp screenshot, photo quote, or supplier PDF via Gemini multimodal."""
+    mime = (file.content_type or "").lower().split(";")[0].strip()
+    filename = file.filename or "supplier-notice"
+    if not mime or mime == "application/octet-stream":
+        lower = filename.lower()
+        if lower.endswith(".png"):
+            mime = "image/png"
+        elif lower.endswith((".jpg", ".jpeg")):
+            mime = "image/jpeg"
+        elif lower.endswith(".webp"):
+            mime = "image/webp"
+        elif lower.endswith(".pdf"):
+            mime = "application/pdf"
+
+    if mime not in ALLOWED_UPLOAD_MIMES:
+        raise HTTPException(
+            status_code=400,
+            detail="Unsupported file format. Please upload a PNG, JPG, WEBP screenshot, or PDF.",
+        )
+
+    raw_bytes = await file.read()
+    if not raw_bytes:
+        raise HTTPException(status_code=400, detail="Uploaded file is empty.")
+    if len(raw_bytes) > MAX_UPLOAD_BYTES:
+        raise HTTPException(status_code=413, detail="File is too large. Maximum size is 8 MB.")
+
+    try:
+        bom_catalog = fetch_all_boms_with_items()
+    except Exception:
+        bom_catalog = []
+
+    try:
+        import anyio
+
+        parsed = await anyio.to_thread.run_sync(
+            lambda: parse_supplier_document(
+                file_bytes=raw_bytes,
+                mime_type=mime,
+                filename=filename,
+                bom_catalog=bom_catalog,
+            )
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except RuntimeError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    except Exception as exc:
+        detail = str(exc).splitlines()[0][:200]
+        raise HTTPException(
+            status_code=502,
+            detail=f"Gemini could not read the uploaded file ({detail}). Try a clearer screenshot or paste the text.",
+        ) from exc
+
+    return {
+        "filename": filename,
+        "mime_type": mime,
+        "extracted_text": parsed.extracted_text,
+        "fx_rate_idr": float(parsed.fx_rate_idr) if parsed.fx_rate_idr is not None else None,
+        "supplier_price_hike_pct": float(parsed.supplier_price_hike_pct),
+        "import_delay_days": parsed.import_delay_days,
+        "material_mentioned": parsed.material_mentioned,
+        "suggested_bom_code": parsed.suggested_bom_code,
+        "prompt_injection_detected": parsed.prompt_injection_detected,
+        "injection_patterns": parsed.injection_patterns,
+        "short_summary": parsed.short_summary,
+        "engine": parsed.engine,
+        "latency_ms": parsed.latency_ms,
     }
 
 

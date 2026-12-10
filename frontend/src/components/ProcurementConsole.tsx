@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
+  extractSupplierFile,
   fetchBackendHealth,
   fetchLiveFxRate,
   resetLiveSession,
@@ -9,6 +10,7 @@ import {
   submitLiveHitlDecision,
   triggerLiveVendorReply,
   type BackendHealth,
+  type ExtractedFileSignal,
 } from "@/lib/apiClient";
 import {
   FX_BENCHMARK,
@@ -31,7 +33,14 @@ import {
   type TraceStep,
   type UserRole,
 } from "@/lib/procurementEngine";
-import { AlertIcon, CheckIcon, DocIcon, LockIcon, ResetIcon } from "@/components/Icons";
+import {
+  AlertIcon,
+  CheckIcon,
+  DocIcon,
+  LockIcon,
+  ResetIcon,
+  UploadIcon,
+} from "@/components/Icons";
 import { SampleRfqDialog } from "@/components/SampleRfqDialog";
 import { ThemeToggle } from "@/components/ThemeToggle";
 
@@ -368,6 +377,11 @@ export function ProcurementConsole() {
 
   const [rfqDialogOpen, setRfqDialogOpen] = useState<boolean>(false);
   const [showDevTrace, setShowDevTrace] = useState<boolean>(false);
+  const [uploadedFileInfo, setUploadedFileInfo] = useState<ExtractedFileSignal | null>(null);
+  const [isExtractingFile, setIsExtractingFile] = useState<boolean>(false);
+  const [uploadError, setUploadError] = useState<string | null>(null);
+  const [isDraggingFile, setIsDraggingFile] = useState<boolean>(false);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [sessionId] = useState<string>(() => `sess-${Math.random().toString(36).slice(2, 10)}`);
   const [backendHealth, setBackendHealth] = useState<BackendHealth>({
     status: "offline",
@@ -802,10 +816,16 @@ export function ProcurementConsole() {
     });
   }
 
-  async function runAnalysisForRole(roleToUse: UserRole) {
-    const numericFx = Number(fxInput);
+  async function runAnalysisForRole(
+    roleToUse: UserRole,
+    overrides?: { bom?: FactoryBom; text?: string; fxRate?: number }
+  ) {
+    const targetBom = overrides?.bom ?? selectedBom;
+    const numericFx = overrides?.fxRate ?? Number(fxInput);
     const safeFx = Number.isFinite(numericFx) && numericFx > 0 ? numericFx : FX_BENCHMARK.rateIdr;
-    const text = (signalDrafts[selectedBom.bomCode] ?? "").trim();
+    const text = (overrides?.text ?? signalDrafts[targetBom.bomCode] ?? "").trim();
+    const targetFloor =
+      marginFloorOverrides[targetBom.bomCode] ?? targetBom.targetMarginFloorPct;
     if (!text) {
       announce("Paste a supplier message before checking price impact.");
       return;
@@ -821,15 +841,15 @@ export function ProcurementConsole() {
       announce("Checking price impact via Supabase and Gemini.");
       try {
         const liveRun = await runLiveShockAnalysis({
-          bom: selectedBom,
+          bom: targetBom,
           rawSignalText: text,
           sessionId,
           fxRateOverrideIdr: safeFx,
           fxBreachThresholdIdr: numericFxThreshold,
-          marginFloorOverridePct: effectiveMarginFloor,
+          marginFloorOverridePct: targetFloor,
           submittedByRole: roleToUse,
         });
-        setRunsByBom((prev) => ({ ...prev, [selectedBom.bomCode]: liveRun }));
+        setRunsByBom((prev) => ({ ...prev, [targetBom.bomCode]: liveRun }));
         setActivePhaseText(null);
         announce(`Price check finished: ${friendlyStatusLabel(liveRun.status)}.`);
         return;
@@ -841,7 +861,72 @@ export function ProcurementConsole() {
       }
     }
 
-    executeAgentPipeline(selectedBom, text, safeFx, [], null, effectiveMarginFloor, roleToUse);
+    executeAgentPipeline(targetBom, text, safeFx, [], null, targetFloor, roleToUse);
+  }
+
+  async function handleFileUpload(file: File | null) {
+    if (!file) return;
+    setUploadError(null);
+
+    const allowed = ["image/png", "image/jpeg", "image/webp", "application/pdf"];
+    const lower = file.name.toLowerCase();
+    const looksValid =
+      allowed.includes(file.type) ||
+      lower.endsWith(".png") ||
+      lower.endsWith(".jpg") ||
+      lower.endsWith(".jpeg") ||
+      lower.endsWith(".webp") ||
+      lower.endsWith(".pdf");
+
+    if (!looksValid) {
+      setUploadError("Please upload a PNG, JPG, WEBP screenshot, or PDF document.");
+      return;
+    }
+    if (file.size > 8 * 1024 * 1024) {
+      setUploadError("File is over 8 MB. Please upload a smaller screenshot or PDF.");
+      return;
+    }
+    if (!isLiveBackend) {
+      setUploadError("Screenshot and PDF reading requires the live Gemini backend to be online.");
+      return;
+    }
+
+    setIsExtractingFile(true);
+    setActivePhaseText(`Reading ${file.name} with Gemini...`);
+    announce(`Reading ${file.name} with Gemini.`);
+    try {
+      const extracted = await extractSupplierFile(file);
+      const matchedBom = extracted.suggestedBomCode
+        ? SYNTHETIC_BOMS.find((b) => b.bomCode === extracted.suggestedBomCode) ?? selectedBom
+        : selectedBom;
+
+      setUploadedFileInfo(extracted);
+      if (matchedBom.bomCode !== selectedBom.bomCode) {
+        setSelectedBomCode(matchedBom.bomCode);
+      }
+      setSignalDrafts((prev) => ({
+        ...prev,
+        [matchedBom.bomCode]: extracted.extractedText,
+      }));
+      if (extracted.fxRateIdr) {
+        setFxInput(String(Math.round(extracted.fxRateIdr)));
+        setFxSourceLabel("From uploaded notice");
+      }
+      setIsExtractingFile(false);
+      await runAnalysisForRole(activeRole, {
+        bom: matchedBom,
+        text: extracted.extractedText,
+        fxRate: extracted.fxRateIdr ? Math.round(extracted.fxRateIdr) : undefined,
+      });
+    } catch (err) {
+      setIsExtractingFile(false);
+      setActivePhaseText(null);
+      setUploadError(err instanceof Error ? err.message : "Could not read uploaded file.");
+    } finally {
+      if (fileInputRef.current) {
+        fileInputRef.current.value = "";
+      }
+    }
   }
 
   async function handleAnalyzeSubmit(e: React.FormEvent) {
@@ -1237,6 +1322,8 @@ export function ProcurementConsole() {
     setConstraintError(null);
     setManualEditError(null);
     setActivePhaseText(null);
+    setUploadedFileInfo(null);
+    setUploadError(null);
     setRfqDialogOpen(false);
     setDockView("workspace");
     announce("Workspace cleared.");
@@ -1434,23 +1521,88 @@ export function ProcurementConsole() {
                       Supplier price update
                     </h2>
                     <p className="mt-0.5 text-xs text-[var(--ink-secondary)]">
-                      Paste a WhatsApp or email notice in Indonesian or English
+                      Paste a WhatsApp or email notice, or upload a screenshot or PDF
                     </p>
                   </div>
-                  <div className="text-xs text-[var(--ink-secondary)]">
-                    {currentMessage.length} / 2,000 characters
+                  <div className="flex items-center gap-3">
+                    <input
+                      ref={fileInputRef}
+                      type="file"
+                      accept="image/png,image/jpeg,image/webp,application/pdf"
+                      className="sr-only"
+                      onChange={(e) => handleFileUpload(e.target.files?.[0] ?? null)}
+                    />
+                    <button
+                      type="button"
+                      disabled={isExtractingFile || activePhaseText !== null}
+                      onClick={() => fileInputRef.current?.click()}
+                      className="btn-transition inline-flex min-h-[40px] items-center gap-1.5 rounded-lg border border-[var(--border-control)] bg-[var(--bg-well)] px-3 text-xs font-semibold text-[var(--ink-primary)] hover:bg-[var(--bg-surface)] disabled:opacity-50"
+                    >
+                      <UploadIcon className="h-3.5 w-3.5 text-[var(--teal)]" />
+                      <span>{isExtractingFile ? "Reading file..." : "Upload screenshot / PDF"}</span>
+                    </button>
                   </div>
                 </div>
 
                 <form onSubmit={handleAnalyzeSubmit}>
                   <div className="grid grid-cols-1 gap-5 p-5 sm:grid-cols-[1fr_250px] sm:p-6">
-                    <div>
-                      <label
-                        htmlFor="supplier-message"
-                        className="block text-xs font-semibold text-[var(--ink-secondary)]"
-                      >
-                        Message from supplier
-                      </label>
+                    <div
+                      onDragOver={(e) => {
+                        e.preventDefault();
+                        setIsDraggingFile(true);
+                      }}
+                      onDragLeave={() => setIsDraggingFile(false)}
+                      onDrop={(e) => {
+                        e.preventDefault();
+                        setIsDraggingFile(false);
+                        const dropped = e.dataTransfer.files?.[0] ?? null;
+                        if (dropped) {
+                          handleFileUpload(dropped);
+                        }
+                      }}
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <label
+                          htmlFor="supplier-message"
+                          className="block text-xs font-semibold text-[var(--ink-secondary)]"
+                        >
+                          Message from supplier
+                        </label>
+                        <span className="text-[11px] text-[var(--ink-secondary)]">
+                          {currentMessage.length} / 2,000 chars
+                        </span>
+                      </div>
+
+                      {uploadedFileInfo ? (
+                        <div className="mt-2 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[var(--teal)] bg-[var(--teal-tint-bg)] px-3 py-2 text-xs text-[var(--teal)]">
+                          <span className="font-medium">
+                            Read <strong>{uploadedFileInfo.filename}</strong>
+                            {uploadedFileInfo.supplierPriceHikePct > 0
+                              ? ` · +${uploadedFileInfo.supplierPriceHikePct}% hike`
+                              : ""}
+                            {uploadedFileInfo.importDelayDays > 0
+                              ? ` · +${uploadedFileInfo.importDelayDays}d delay`
+                              : ""}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => setUploadedFileInfo(null)}
+                            className="font-semibold underline"
+                          >
+                            Dismiss
+                          </button>
+                        </div>
+                      ) : null}
+
+                      {uploadError ? (
+                        <div
+                          role="alert"
+                          className="mt-2 rounded-lg border border-[var(--crimson-ink)] bg-[var(--crimson-bg)] px-3 py-2 text-xs font-medium text-[var(--crimson-ink)]"
+                        >
+                          {uploadError}
+                        </div>
+                      ) : null}
+
                       <textarea
                         id="supplier-message"
                         value={currentMessage}
@@ -1461,9 +1613,17 @@ export function ProcurementConsole() {
                             [selectedBom.bomCode]: e.target.value,
                           }))
                         }
-                        className="mt-2 h-40 w-full resize-none rounded-lg border border-[var(--border-control)] bg-[var(--bg-well)] p-3.5 text-sm leading-relaxed text-[var(--ink-primary)]"
+                        className={`mt-2 h-40 w-full resize-none rounded-lg border p-3.5 text-sm leading-relaxed text-[var(--ink-primary)] transition ${
+                          isDraggingFile
+                            ? "border-[var(--teal)] bg-[var(--teal-tint-bg)]"
+                            : "border-[var(--border-control)] bg-[var(--bg-well)]"
+                        }`}
                         spellCheck={false}
                       />
+                      <p className="mt-1.5 text-[11px] text-[var(--ink-secondary)]">
+                        Tip: drag and drop a WhatsApp screenshot (PNG/JPG) or supplier quote PDF
+                        here to read it automatically with Gemini.
+                      </p>
                     </div>
 
                     <div>

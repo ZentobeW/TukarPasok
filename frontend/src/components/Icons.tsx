@@ -128,3 +128,22 @@ export function MoonIcon({ className = "h-4 w-4 shrink-0" }: IconProps) {
     </svg>
   );
 }
+
+export function UploadIcon({ className = "h-4 w-4 shrink-0" }: IconProps) {
+  return (
+    <svg
+      viewBox="0 0 16 16"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.75"
+      strokeLinecap="square"
+      strokeLinejoin="miter"
+      aria-hidden="true"
+      className={className}
+    >
+      <path d="M8 10.5V2.75" />
+      <path d="M4.75 6 8 2.75 11.25 6" />
+      <path d="M2.5 11.25v2.25h11v-2.25" />
+    </svg>
+  );
+}
