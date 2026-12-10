@@ -950,19 +950,27 @@ async def submit_hitl_decision(run_code: str, payload: HitlDecisionRequest) -> P
     )
 
     rfq_code = f"SRFQ-{datetime.now(timezone.utc).strftime('%y%m%d')}-{uuid.uuid4().hex[:5].upper()}"
+    approved_stamp = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
     vendor_payload = {
         "rfq_code": rfq_code,
         "run_code": run_code,
         "bom_code": bom["bom_code"],
+        "product_name": bom["product_name"],
         "approved_by": reviewer.name,
+        "shocked_margin_pct": float(shock.shocked_margin_pct),
+        "proposed_margin_pct": float(proposed_margin),
         "mills": [
             {
                 "supplier_code": sup["supplier_code"],
                 "supplier_name": sup["supplier_name"],
+                "region": sup["region"],
                 "allocated_qty": float(qty),
+                "unit_of_measure": swappable_item["unit_of_measure"],
                 "unit_price_idr": float(unit_p),
+                "subtotal_idr": float(sub),
+                "lead_days": int(sup["lead_days"]),
             }
-            for sup, qty, unit_p, _, _ in final_alloc_lines
+            for sup, qty, unit_p, sub, _ in final_alloc_lines
         ],
     }
 
@@ -1010,10 +1018,29 @@ async def submit_hitl_decision(run_code: str, payload: HitlDecisionRequest) -> P
             detail=f"Run '{run_code}' was already decided by another request.",
         ) from exc
 
-    # 2. Only after the approval is committed, send the Sample-RFQ to the mills.
+    # 2. Only after the approval is committed, generate the A4 PDF and send the Sample-RFQ to the mills.
     t_hook = time.perf_counter()
     try:
-        webhook_res = await dispatch_sample_rfq_webhook(vendor_payload)
+        pdf_bytes = build_sample_rfq_pdf_bytes(
+            {
+                "rfq_code": rfq_code,
+                "bom_code": bom["bom_code"],
+                "product_name": bom["product_name"],
+                "factory_name": bom["factory_name"],
+                "factory_region": bom["factory_region"],
+                "approved_by": reviewer.name,
+                "approved_at": approved_at.strftime("%Y-%m-%d %H:%M UTC"),
+                "lifecycle_stage": "SAMPLE_REQUESTED",
+                "baseline_cogs_per_unit_idr": shock.baseline_cogs_per_unit_idr,
+                "shocked_cogs_per_unit_idr": shock.shocked_cogs_per_unit_idr,
+                "proposed_cogs_per_unit_idr": proposed_cogs,
+                "baseline_margin_pct": shock.baseline_margin_pct,
+                "shocked_margin_pct": shock.shocked_margin_pct,
+                "proposed_margin_pct": proposed_margin,
+                "allocations": vendor_payload["mills"],
+            }
+        )
+        webhook_res = await dispatch_sample_rfq_webhook(vendor_payload, pdf_bytes=pdf_bytes)
     except Exception as exc:
         webhook_res = {
             "webhook_target": f"DISPATCH_ERROR: {str(exc).splitlines()[0][:120]}",
