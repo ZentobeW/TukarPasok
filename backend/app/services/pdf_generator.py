@@ -170,6 +170,14 @@ def build_sample_rfq_pdf_bytes(run_payload: dict[str, Any]) -> bytes:
             body,
         )
     )
+    story.append(Spacer(1, 3 * mm))
+    story.append(
+        Paragraph(
+            "<b>Data sintetis untuk demonstrasi.</b> The factory, mills, prices and quality figures "
+            "in this document are fictional and were created for the Tech League 2026 demo.",
+            body,
+        )
+    )
 
     doc.build(story)
     return buf.getvalue()

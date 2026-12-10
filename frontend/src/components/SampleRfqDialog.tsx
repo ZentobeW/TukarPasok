@@ -121,6 +121,9 @@ export function SampleRfqDialog({ open, bom, run, onClose }: SampleRfqDialogProp
   const printableBody =
     run && dispatch ? (
       <div className="space-y-5 text-sm">
+        <p className="text-xs font-semibold text-[var(--gold-ink)]">
+          Data sintetis untuk demonstrasi. Factory, mills and prices on this sheet are fictional.
+        </p>
         <div className="print-avoid-break grid grid-cols-1 gap-3 rounded-lg border border-[var(--border-rule)] bg-[var(--bg-well)] p-4 sm:grid-cols-2">
           <div>
             <p className="text-xs text-[var(--ink-secondary)]">Factory (demo data)</p>

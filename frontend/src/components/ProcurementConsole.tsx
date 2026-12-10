@@ -1297,6 +1297,9 @@ export function ProcurementConsole() {
             <h1 className="mt-0.5 text-2xl font-semibold tracking-tight text-[var(--ink-primary)] sm:text-[1.75rem]">
               Supplier price check
             </h1>
+            <p className="mt-1 inline-flex rounded-md border border-[var(--gold-border)] bg-[var(--gold-tint-bg)] px-2 py-0.5 text-[11px] font-semibold text-[var(--gold-ink)]">
+              Data sintetis untuk demonstrasi · all factories, mills and prices are fictional
+            </p>
           </div>
 
           <div className="flex flex-wrap items-center gap-2.5 sm:gap-3">
@@ -2474,7 +2477,8 @@ export function ProcurementConsole() {
                   Local Indonesian mills ({displayedSuppliers.length})
                 </h2>
                 <p className="mt-0.5 text-xs text-[var(--ink-secondary)]">
-                  Demo directory of domestic factories, stock limits, and delivery speed
+                  Synthetic demo directory (data sintetis): mill names, prices, stock limits, defect
+                  rates and delivery times are fictional
                 </p>
               </div>
               <div className="flex flex-wrap gap-2">
