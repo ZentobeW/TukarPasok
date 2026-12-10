@@ -494,7 +494,8 @@ export function ProcurementConsole() {
     fxValue: number,
     runConstraints: ParsedHumanConstraint[],
     existingRun: ProcurementRunState | null,
-    marginFloorPct: number
+    marginFloorPct: number,
+    roleOverride?: UserRole
   ) {
     clearPendingTimers();
     const isReplan = Boolean(existingRun);
@@ -747,7 +748,7 @@ export function ProcurementConsole() {
       [bom.bomCode]: {
         runCode,
         bomCode: bom.bomCode,
-        submittedByRole: existingRun?.submittedByRole ?? activeRole,
+        submittedByRole: existingRun?.submittedByRole ?? roleOverride ?? activeRole,
         engineLabel: "Offline: pattern matching, no AI",
         status: isReplan ? "REPLANNING" : "ANALYZING",
         replanIteration: iteration,
@@ -801,8 +802,7 @@ export function ProcurementConsole() {
     });
   }
 
-  async function handleAnalyzeSubmit(e: React.FormEvent) {
-    e.preventDefault();
+  async function runAnalysisForRole(roleToUse: UserRole) {
     const numericFx = Number(fxInput);
     const safeFx = Number.isFinite(numericFx) && numericFx > 0 ? numericFx : FX_BENCHMARK.rateIdr;
     const text = (signalDrafts[selectedBom.bomCode] ?? "").trim();
@@ -827,7 +827,7 @@ export function ProcurementConsole() {
           fxRateOverrideIdr: safeFx,
           fxBreachThresholdIdr: numericFxThreshold,
           marginFloorOverridePct: effectiveMarginFloor,
-          submittedByRole: activeRole,
+          submittedByRole: roleToUse,
         });
         setRunsByBom((prev) => ({ ...prev, [selectedBom.bomCode]: liveRun }));
         setActivePhaseText(null);
@@ -841,7 +841,17 @@ export function ProcurementConsole() {
       }
     }
 
-    executeAgentPipeline(selectedBom, text, safeFx, [], null, effectiveMarginFloor);
+    executeAgentPipeline(selectedBom, text, safeFx, [], null, effectiveMarginFloor, roleToUse);
+  }
+
+  async function handleAnalyzeSubmit(e: React.FormEvent) {
+    e.preventDefault();
+    await runAnalysisForRole(activeRole);
+  }
+
+  async function handleRerunAsStaff() {
+    setActiveRole("OPERATOR");
+    await runAnalysisForRole("OPERATOR");
   }
 
   async function handleSubmitConstraint(e: React.FormEvent) {
@@ -1000,7 +1010,7 @@ export function ProcurementConsole() {
     if (!activeRun || activeRole !== "APPROVER") return;
     if (activeRun.submittedByRole === activeRole) {
       setManualEditError(
-        "Separation of duties: you submitted this run, so you cannot approve it. Submit it as PPIC Operator, then approve as Manager."
+        "Separation of duties: you checked this as Manager, so a different person must approve it. Re-run as Staff, then approve as Manager."
       );
       return;
     }
@@ -2083,12 +2093,19 @@ export function ProcurementConsole() {
                             </button>
                           </div>
                         ) : activeRun.submittedByRole === "APPROVER" ? (
-                          <span className="inline-flex items-center gap-1.5 text-xs text-[var(--ink-secondary)]">
+                          <div className="flex flex-wrap items-center gap-2 text-xs text-[var(--ink-secondary)]">
                             <LockIcon className="h-4 w-4 text-[var(--gold-ink)]" />
                             <span>
-                              You submitted this run, so someone else must approve it. Run it again as PPIC Operator.
+                              You checked this as Manager, so someone else must approve it.
                             </span>
-                          </span>
+                            <button
+                              type="button"
+                              onClick={handleRerunAsStaff}
+                              className="font-semibold text-[var(--teal)] underline"
+                            >
+                              Re-run as Staff
+                            </button>
+                          </div>
                         ) : (
                           <span className="inline-flex items-center gap-1.5 text-xs text-[var(--ink-secondary)]">
                             <LockIcon className="h-4 w-4 text-[var(--teal)]" />
