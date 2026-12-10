@@ -19,7 +19,7 @@
 1. **Bentuk Produk:** Aplikasi web (*browser-based B2B operational console*) berbasis *Agentic AI* yang dapat diakses tanpa *login* pada mode demonstrasi.
 2. **4 Fitur Utama:**
    - Deteksi *FX-Shock* & *Parsing* Pesan Pemasok Tak Terstruktur (*WhatsApp/Email*).
-   - Re-kalkulasi Margin *BOM* Deterministik & *Split-Order Optimizer* Pemasok Lokal Terverifikasi.
+   - Re-kalkulasi Margin *BOM* Deterministik & *Split-Order Optimizer* Pemasok Lokal (katalog pemasok berupa data sintetis untuk demonstrasi).
    - Gerbang *Human-in-the-Loop* (*HITL*) Terkunci di Basis Data dengan Re-Perencanaan Bahasa Alami (*Reject with Constraint*).
    - Penerbitan Otomatis *Costing Sheet PDF* & Pengiriman *Digital Sample-RFQ* via *Webhook*/*Telegram*.
 3. **Keunggulan Dibanding Solusi Eksisting (Tabel Perbandingan):** Bandingkan *TukarPasok* vs *ERP* tradisional (SAP/Odoo/Accurate — pasif & statis) vs *Chatbot LLM* generik (halusinasi hitung biaya, tanpa akses katalog pemasok & tanpa *HITL lock*).
@@ -28,7 +28,7 @@
    - **Manusia (*Procurement Lead*):** Menilai toleransi teknis (*GSM*, densitas busa), menetapkan kendala operasional baru, dan mengotorisasi pengiriman *Digital Sample-RFQ*.
 
 ## D. Rancangan Teknis (~3 halaman)
-1. **Diagram Arsitektur Sistem (*Neuro-Symbolic*):** Hubungan *Frontend* (Next.js 15), *Backend* (FastAPI), *Orchestrator* (`google-genai` + `gemini-4-hydrogen` / LangGraph), *Deterministic Engine* (Python `Decimal`), *Database* (PostgreSQL/Supabase dengan *HITL Trigger*), serta *PDF & Webhook Adapter*.
+1. **Diagram Arsitektur Sistem (*Neuro-Symbolic*):** Hubungan *Frontend* (Next.js 15), *Backend* (FastAPI), *Orchestrator* (`google-genai` + `gemini-4-hydrogen`, *fallback* `gemini-3.5-flash`), *Deterministic Engine* (Python `Decimal`), *Database* (PostgreSQL/Supabase dengan *HITL Trigger*), serta *PDF & Webhook Adapter*.
 2. **Alur Kerja Pengguna & Interaksi Agen (*User & Agent Workflow*):** *Sequence diagram* lengkap mencakup jalur persetujuan (*Approve*) dan jalur penolakan dengan kendala (*Reject with Constraint -> Re-plan*).
 3. **Spesifikasi Integrasi AI & Daftar *Tool Calling*:** Tabel 5 *tool* (`fetch_fx_rate`, `compute_bom_margin_shock`, `query_local_substitutes`, `optimize_split_allocation`, `stage_sample_rfq_dispatch`), skema *input/output* JSON, serta penjelasan mengapa perhitungan finansial dipisahkan 100% dari *LLM*.
 4. **Keamanan Data & Mekanisme *DB-Enforced HITL*:** Penjelasan *state machine* dan *PostgreSQL trigger* yang memblokir transisi ke `DISPATCHED` tanpa otorisasi manusia.

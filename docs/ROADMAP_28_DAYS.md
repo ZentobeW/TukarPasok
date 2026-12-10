@@ -25,7 +25,7 @@
 ## Phase 2: Gemini 4 Hydrogen Agentic Orchestrator (Days 6–12 | Dec 14 – Dec 20)
 
 - **Days 6–8 (Dec 14–16):**
-  - Integrate `google-genai >= 3.5.0` (`gemini-4-hydrogen` Interactions API) with all 5 deterministic tools.
+  - Integrate `google-genai` (`models.generate_content` with a JSON schema, `gemini-4-hydrogen`) with all 5 deterministic tools.
   - Implement unstructured Bahasa Indonesia/English supplier notice parser + multi-step reasoning loop.
 - **Days 9–10 (Dec 17–18):**
   - Implement **Natural-Language HITL Re-Planning** (`REJECT_WITH_CONSTRAINT` -> LLM translates human note into typed `excluded_supplier_ids`, `max_spec_delta_pct`, `max_lead_days`, `preferred_region` -> re-runs solver -> re-locks `WAITING_APPROVAL`).
@@ -67,7 +67,7 @@
 | --- | --- | --- |
 | **0:00 – 0:15** | Show live Vercel URL (no login) with 3 seeded Java factory BOMs and USD/IDR FX Pulse banner (`Rp18,417`). | Instant legibility + zero-login readiness. |
 | **0:15 – 0:40** | Click `BOM-GARMENT-01` (5,000 pcs Export-Grade Combed 30s Polo) -> click **"Simulate Supplier WA Price-Hike + FX Shock"** showing messy Bahasa Indonesia supplier message. | Unstructured real-world B2B input (not plain SQL form). |
-| **0:40 – 1:10** | Watch Right-Hand **SSE Tool Trace** fire live: `parse_supplier_signal` -> `fetch_fx_rate` -> `compute_bom_margin_shock` (`18.4% -> 9.1%`) -> `query_local_substitutes` -> `optimize_split_allocation` (splits 5,000 kg across 2 Java mills to beat MOQ/deadline conflict) -> **HARD DB HITL LOCK (`WAITING_APPROVAL`)**. | Proves Pillars 1, 2, 3, and 4 simultaneously! |
+| **0:40 – 1:10** | Watch the Right-Hand **Tool Trace**: `parse_supplier_signal` -> `fetch_fx_rate` -> `compute_bom_margin_shock` (`18.4% -> 9.1%`) -> `query_local_substitutes` -> `optimize_split_allocation` (splits 5,000 kg across 2 Java mills to beat MOQ/deadline conflict) -> **HARD DB HITL LOCK (`WAITING_APPROVAL`)**. | Proves Pillars 1, 2, 3, and 4 simultaneously! |
 | **1:10 – 1:45** | Click **"Reject with Constraint"**, type: *"Tolak PT Sinar Benang, max selisih GSM 2%, kirim max 7 hari"* -> click **Re-Plan**. Watch agent re-parse constraint, re-query Postgres, compute new split plan, and re-lock at `WAITING_APPROVAL`. | **Killer proof of true Human-AI Collaboration & adaptive reasoning.** |
 | **1:45 – 2:15** | Click **"Approve & Dispatch Sample-RFQ"** -> DB transitions `APPROVED_BY_HUMAN -> DISPATCHED` -> click generated **Costing Sheet & Lab-Dip Sample-RFQ PDF** (briefly show PDF) + show live **Telegram/Webhook notification receipt**. | Proves real external action execution & manufacturing realism. |
 | **2:15 – 2:25** | Return to console, show `SAMPLE_REQUESTED` status & click **Reset Demo State** briefly (or show audit log) -> clean close. | Stability + total runtime safely inside 90s–3m! |
