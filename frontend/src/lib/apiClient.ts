@@ -114,7 +114,7 @@ interface ApiRunResponse {
     webhook_status: "SENT" | "SANDBOX_LOGGED" | "FAILED";
     approved_by: string;
     approved_at?: string | null;
-    lifecycle_stage: "SAMPLE_REQUESTED" | "SAMPLE_CONFIRMED";
+    lifecycle_stage: "SAMPLE_REQUESTED" | "SAMPLE_CONFIRMED" | "RENEGOTIATION_ESCALATED";
     vendor_payload_json: Record<string, unknown>;
     vendor_reply_summary?: string | null;
   } | null;
@@ -489,6 +489,70 @@ export async function submitLiveHitlDecision(params: {
   }
   const data: ApiRunResponse = await res.json();
   return mapApiRunToState(data, params.bom);
+}
+
+export interface LiveRunStatus {
+  runCode: string;
+  status: string;
+  lifecycleStage: "SAMPLE_REQUESTED" | "SAMPLE_CONFIRMED" | "RENEGOTIATION_ESCALATED";
+  vendorReplySummary: string | null;
+  vendorReplyChannel: string | null;
+  vendorReplyResponder: string | null;
+  traceSteps: TraceStep[];
+}
+
+export async function fetchRunLiveStatus(runCode: string): Promise<LiveRunStatus | null> {
+  try {
+    const res = await fetch(
+      `${API_BASE_URL}/api/runs/${encodeURIComponent(runCode)}/status`,
+      { cache: "no-store" }
+    );
+    if (!res.ok) return null;
+    const d = await res.json();
+    const stage: LiveRunStatus["lifecycleStage"] =
+      d.lifecycle_stage === "SAMPLE_CONFIRMED" || d.lifecycle_stage === "RENEGOTIATION_ESCALATED"
+        ? d.lifecycle_stage
+        : "SAMPLE_REQUESTED";
+    const steps: TraceStep[] = Array.isArray(d.trace_steps)
+      ? d.trace_steps.map(
+          (s: {
+            step_order: number;
+            step_type: TraceStep["stepType"];
+            tool_name: string | null;
+            summary: string;
+            payload_json: Record<string, unknown>;
+            latency_ms: number;
+            created_at?: string | null;
+          }) => ({
+            id: `${runCode}-step-${s.step_order}`,
+            stepOrder: s.step_order,
+            stepType: s.step_type,
+            toolName: s.tool_name,
+            summary: s.summary,
+            payload: s.payload_json || {},
+            latencyMs: s.latency_ms || 0,
+            timestamp: s.created_at
+              ? new Date(s.created_at).toLocaleTimeString("en-GB", {
+                  hour: "2-digit",
+                  minute: "2-digit",
+                  second: "2-digit",
+                })
+              : "live",
+          })
+        )
+      : [];
+    return {
+      runCode: String(d.run_code || runCode),
+      status: String(d.status || "DISPATCHED"),
+      lifecycleStage: stage,
+      vendorReplySummary: d.vendor_reply_summary ? String(d.vendor_reply_summary) : null,
+      vendorReplyChannel: d.vendor_reply_channel ? String(d.vendor_reply_channel) : null,
+      vendorReplyResponder: d.vendor_reply_responder ? String(d.vendor_reply_responder) : null,
+      traceSteps: steps,
+    };
+  } catch {
+    return null;
+  }
 }
 
 export async function triggerLiveVendorReply(runCode: string): Promise<{

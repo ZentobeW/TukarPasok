@@ -128,7 +128,7 @@ export interface DispatchReceipt {
   approvedRole: UserRole;
   approvedAt: string;
   decisionType: "APPROVED" | "APPROVED_WITH_EDIT";
-  lifecycleStage: "SAMPLE_REQUESTED" | "SAMPLE_CONFIRMED";
+  lifecycleStage: "SAMPLE_REQUESTED" | "SAMPLE_CONFIRMED" | "RENEGOTIATION_ESCALATED";
   webhookTarget: string;
   webhookStatus: "SENT" | "SANDBOX_LOGGED" | "FAILED";
   pdfUrl?: string;

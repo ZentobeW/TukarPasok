@@ -76,15 +76,38 @@ async def dispatch_sample_rfq_webhook(
                     "No bulk PO is placed until QC approves the sample."
                 )
 
+                rfq_code = str(payload.get("rfq_code", "SRFQ-DRAFT"))
+                sample_days = max(
+                    (int(m.get("sample_lead_days", 2)) for m in mills),
+                    default=2,
+                )
+                reply_markup = {
+                    "inline_keyboard": [
+                        [
+                            {
+                                "text": f"Confirm sample ({sample_days}d)",
+                                "callback_data": f"confirm:{rfq_code}",
+                            },
+                            {
+                                "text": "Unable to supply",
+                                "callback_data": f"decline:{rfq_code}",
+                            },
+                        ]
+                    ]
+                }
+
                 msg_resp = await client.post(
                     f"https://api.telegram.org/bot{token}/sendMessage",
-                    json={"chat_id": chat_id, "text": text},
+                    json={
+                        "chat_id": chat_id,
+                        "text": text,
+                        "reply_markup": reply_markup,
+                    },
                 )
                 msg_resp.raise_for_status()
 
                 pdf_sent = False
                 if pdf_bytes:
-                    rfq_code = payload.get("rfq_code", "SampleRequest")
                     doc_resp = await client.post(
                         f"https://api.telegram.org/bot{token}/sendDocument",
                         data={

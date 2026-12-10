@@ -140,7 +140,9 @@ export function SampleRfqDialog({ open, bom, run, onClose }: SampleRfqDialogProp
             <p className="text-xs text-[var(--ink-secondary)]">
               {dispatch.lifecycleStage === "SAMPLE_CONFIRMED"
                 ? "Sample delivery confirmed"
-                : "Waiting for physical sample"}{" "}
+                : dispatch.lifecycleStage === "RENEGOTIATION_ESCALATED"
+                  ? "Mill reported unable to supply"
+                  : "Waiting for physical sample"}{" "}
               · {dispatch.approvedAt}
             </p>
           </div>

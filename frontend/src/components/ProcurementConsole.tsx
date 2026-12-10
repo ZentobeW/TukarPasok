@@ -5,6 +5,7 @@ import {
   extractSupplierFile,
   fetchBackendHealth,
   fetchLiveFxRate,
+  fetchRunLiveStatus,
   resetLiveSession,
   runLiveShockAnalysis,
   submitLiveHitlDecision,
@@ -465,6 +466,66 @@ export function ProcurementConsole() {
     marginFloorOverrides[selectedBom.bomCode] ?? selectedBom.targetMarginFloorPct;
 
   const activeRun: ProcurementRunState | null = runsByBom[selectedBom.bomCode] ?? null;
+
+  // Poll Supabase/Telegram every 3s while awaiting a live mill confirmation tap on Telegram
+  useEffect(() => {
+    if (
+      !isLiveBackend ||
+      !activeRun ||
+      activeRun.runCode.startsWith("RUN-TP-") ||
+      activeRun.status !== "DISPATCHED" ||
+      !activeRun.dispatch ||
+      activeRun.dispatch.lifecycleStage !== "SAMPLE_REQUESTED" ||
+      activeRun.dispatch.vendorReplySummary
+    ) {
+      return;
+    }
+
+    let cancelled = false;
+    const runCodeToWatch = activeRun.runCode;
+    const bomCodeToUpdate = selectedBom.bomCode;
+
+    const checkStatus = async () => {
+      const live = await fetchRunLiveStatus(runCodeToWatch);
+      if (cancelled || !live) return;
+      if (live.lifecycleStage !== "SAMPLE_REQUESTED" || live.vendorReplySummary) {
+        setRunsByBom((prev) => {
+          const cur = prev[bomCodeToUpdate];
+          if (!cur || cur.runCode !== runCodeToWatch || !cur.dispatch) return prev;
+          return {
+            ...prev,
+            [bomCodeToUpdate]: {
+              ...cur,
+              dispatch: {
+                ...cur.dispatch,
+                lifecycleStage: live.lifecycleStage,
+                vendorReplySummary: live.vendorReplySummary,
+              },
+              traceSteps: live.traceSteps.length > 0 ? live.traceSteps : cur.traceSteps,
+            },
+          };
+        });
+        announce(
+          live.lifecycleStage === "SAMPLE_CONFIRMED"
+            ? "Live update from Telegram: mill confirmed sample delivery."
+            : "Live update from Telegram: mill reported unable to supply."
+        );
+      }
+    };
+
+    const intervalId = window.setInterval(checkStatus, 3000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(intervalId);
+    };
+  }, [
+    isLiveBackend,
+    activeRun?.runCode,
+    activeRun?.status,
+    activeRun?.dispatch?.lifecycleStage,
+    activeRun?.dispatch?.vendorReplySummary,
+    selectedBom.bomCode,
+  ]);
 
   const baselinePreview = useMemo(
     () =>
@@ -2082,20 +2143,35 @@ export function ProcurementConsole() {
                       ) : null}
 
                       {activeRun.status === "DISPATCHED" && activeRun.dispatch ? (
-                        <div className="mt-4 rounded-lg border border-[var(--teal)] bg-[var(--teal-tint-bg)] p-4 text-[var(--teal)]">
+                        <div
+                          className={`mt-4 rounded-lg border p-4 ${
+                            activeRun.dispatch.lifecycleStage === "RENEGOTIATION_ESCALATED"
+                              ? "border-[var(--gold-border)] bg-[var(--gold-tint-bg)] text-[var(--gold-tint-ink)]"
+                              : "border-[var(--teal)] bg-[var(--teal-tint-bg)] text-[var(--teal)]"
+                          }`}
+                        >
                           <div className="flex flex-wrap items-center justify-between gap-3">
                             <div>
                               <div className="flex items-center gap-1.5 text-xs font-semibold">
-                                <CheckIcon className="h-4 w-4" />
+                                {activeRun.dispatch.lifecycleStage === "RENEGOTIATION_ESCALATED" ? (
+                                  <AlertIcon className="h-4 w-4" />
+                                ) : (
+                                  <CheckIcon className="h-4 w-4" />
+                                )}
                                 <span>
                                   {activeRun.dispatch.lifecycleStage === "SAMPLE_CONFIRMED"
                                     ? `Sample delivery confirmed (${activeRun.dispatch.rfqCode})`
-                                    : `Sample request sent (${activeRun.dispatch.rfqCode})`}
+                                    : activeRun.dispatch.lifecycleStage === "RENEGOTIATION_ESCALATED"
+                                      ? `Mill unable to supply (${activeRun.dispatch.rfqCode})`
+                                      : `Sample request sent (${activeRun.dispatch.rfqCode})`}
                                 </span>
                               </div>
                               <p className="mt-1 text-sm text-[var(--ink-primary)]">
                                 {activeRun.dispatch.vendorReplySummary ??
-                                  "Approved by Manager. Mills have been asked to send physical fabric/material samples."}
+                                  (activeRun.dispatch.webhookStatus === "SENT" &&
+                                  activeRun.dispatch.webhookTarget.startsWith("TELEGRAM")
+                                    ? "Sent to Telegram with A4 PDF. Tap Confirm sample on your phone to update this page live."
+                                    : "Approved by Manager. Mills have been asked to send physical fabric/material samples.")}
                               </p>
                             </div>
                             <div className="flex flex-wrap gap-2">

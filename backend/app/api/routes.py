@@ -62,6 +62,7 @@ from app.schemas.procurement import (
 )
 from app.services.fx_feed import fetch_live_usd_idr_sync
 from app.services.pdf_generator import build_sample_rfq_pdf_bytes
+from app.services.telegram_sync import handle_telegram_update, poll_telegram_updates_once
 from app.services.webhook import dispatch_sample_rfq_webhook
 
 router = APIRouter(prefix="/api", tags=["tukarpasok"])
@@ -1072,6 +1073,7 @@ async def submit_hitl_decision(run_code: str, payload: HitlDecisionRequest) -> P
                 "unit_price_idr": float(unit_p),
                 "subtotal_idr": float(sub),
                 "lead_days": int(sup["lead_days"]),
+                "sample_lead_days": int(sup["sample_lead_days"]),
             }
             for sup, qty, unit_p, sub, _ in final_alloc_lines
         ],
@@ -1240,6 +1242,51 @@ async def submit_hitl_decision(run_code: str, payload: HitlDecisionRequest) -> P
         agent_summary=f"Approved by {reviewer.name}. Sample request {rfq_code} sent.",
         dispatch=dispatch_out,
     )
+
+
+@router.get("/runs/{run_code}/status")
+async def get_run_live_status(run_code: str) -> dict[str, Any]:
+    """Returns live dispatch & Telegram reply status for a run (triggers instant poll when awaiting reply)."""
+    run = fetch_run_by_code(run_code)
+    if not run:
+        raise HTTPException(status_code=404, detail=f"Run '{run_code}' not found.")
+
+    if run["lifecycle_stage"] == "SAMPLE_REQUESTED" and settings.telegram_bot_token.strip():
+        updates = await poll_telegram_updates_once()
+        if updates:
+            run = fetch_run_by_code(run_code) or run
+
+    disp = run.get("dispatch") or {}
+    reply_json = disp.get("vendor_reply_json") or {}
+    return {
+        "run_code": run_code,
+        "status": run["status"],
+        "lifecycle_stage": run["lifecycle_stage"],
+        "rfq_code": disp.get("rfq_code"),
+        "webhook_target": disp.get("webhook_target"),
+        "webhook_status": disp.get("webhook_status"),
+        "vendor_reply_summary": reply_json.get("summary") if isinstance(reply_json, dict) else None,
+        "vendor_reply_channel": reply_json.get("channel") if isinstance(reply_json, dict) else None,
+        "vendor_reply_responder": reply_json.get("responder") if isinstance(reply_json, dict) else None,
+        "trace_steps": [
+            {
+                "step_order": s["step_order"],
+                "step_type": s["step_type"],
+                "tool_name": s["tool_name"],
+                "summary": s["summary"],
+                "payload_json": s["payload_json"],
+                "latency_ms": s["latency_ms"],
+                "created_at": s["created_at"].isoformat() if s.get("created_at") else None,
+            }
+            for s in run["trace_steps"]
+        ],
+    }
+
+
+@router.post("/webhooks/telegram")
+async def receive_telegram_webhook(update: dict[str, Any]) -> dict[str, Any]:
+    """Optional Telegram webhook endpoint for cloud deployments (Render / Cloud Run)."""
+    return await handle_telegram_update(update)
 
 
 @router.post("/runs/{run_code}/vendor-reply")

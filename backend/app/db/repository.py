@@ -670,21 +670,39 @@ def record_webhook_result(
         conn.commit()
 
 
+def fetch_run_code_by_rfq_code(rfq_code: str) -> str | None:
+    with get_conn() as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                select r.run_code
+                from public.rfq_dispatches d
+                join public.procurement_runs r on r.id = d.run_id
+                where d.rfq_code = %s
+                limit 1
+                """,
+                (rfq_code,),
+            )
+            row = cur.fetchone()
+    return str(row["run_code"]) if row else None
+
+
 def record_vendor_reply_in_db(
     *,
     run_id: int,
     reply_payload: dict[str, Any],
     trace_step: dict[str, Any],
+    lifecycle_stage: str = "SAMPLE_CONFIRMED",
 ) -> None:
     with get_conn() as conn:
         with conn.cursor() as cur:
             cur.execute(
                 """
                 update public.procurement_runs
-                set lifecycle_stage = 'SAMPLE_CONFIRMED'
+                set lifecycle_stage = %s
                 where id = %s
                 """,
-                (run_id,),
+                (lifecycle_stage, run_id),
             )
             cur.execute(
                 """

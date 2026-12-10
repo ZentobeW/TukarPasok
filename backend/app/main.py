@@ -1,5 +1,6 @@
 """FastAPI application entrypoint for TukarPasok v2."""
 
+import asyncio
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
@@ -8,12 +9,26 @@ from fastapi.middleware.cors import CORSMiddleware
 from app.api.routes import router
 from app.config import settings
 from app.db.connection import close_pool
+from app.services.telegram_sync import telegram_polling_loop
 
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
-    yield
-    close_pool()
+    stop_event = asyncio.Event()
+    poller_task: asyncio.Task[None] | None = None
+    if settings.telegram_bot_token.strip():
+        poller_task = asyncio.create_task(telegram_polling_loop(stop_event))
+    try:
+        yield
+    finally:
+        stop_event.set()
+        if poller_task is not None:
+            poller_task.cancel()
+            try:
+                await poller_task
+            except asyncio.CancelledError:
+                pass
+        close_pool()
 
 
 app = FastAPI(
