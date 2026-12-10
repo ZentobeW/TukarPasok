@@ -420,6 +420,7 @@ export async function runLiveShockAnalysis(params: {
   fxBreachThresholdIdr: number;
   marginFloorOverridePct: number;
   submittedByRole: UserRole;
+  preParsedSignal?: ExtractedFileSignal | null;
 }): Promise<ProcurementRunState> {
   const res = await fetch(`${API_BASE_URL}/api/shocks/run`, {
     method: "POST",
@@ -432,6 +433,18 @@ export async function runLiveShockAnalysis(params: {
       fx_breach_threshold_idr: params.fxBreachThresholdIdr,
       margin_floor_override_pct: params.marginFloorOverridePct,
       submitted_by_role: params.submittedByRole,
+      pre_parsed_signal: params.preParsedSignal
+        ? {
+            fx_rate_idr: params.preParsedSignal.fxRateIdr,
+            supplier_price_hike_pct: params.preParsedSignal.supplierPriceHikePct,
+            import_delay_days: params.preParsedSignal.importDelayDays,
+            material_mentioned: params.preParsedSignal.materialMentioned,
+            prompt_injection_detected: params.preParsedSignal.promptInjectionDetected,
+            short_summary: params.preParsedSignal.shortSummary,
+            engine: params.preParsedSignal.engine,
+            latency_ms: params.preParsedSignal.latencyMs,
+          }
+        : null,
     }),
   });
   if (!res.ok) {

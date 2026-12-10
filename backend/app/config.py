@@ -15,7 +15,8 @@ class Settings(BaseSettings):
     database_url: str = "postgresql://tukarpasok:tukarpasok_dev@localhost:5432/tukarpasok"
     gemini_api_key: str = ""
     gemini_model: str = "gemini-4-hydrogen"
-    gemini_fallback_model: str = "gemini-3.5-flash"
+    gemini_fallback_model: str = "gemini-3.5-flash-lite"
+    gemini_secondary_fallback_models: str = "gemini-3.5-flash,gemini-3.1-flash-lite"
     fx_fallback_usd_idr: Decimal = Decimal("18417.00")
     fx_breach_threshold_usd_idr: Decimal = Decimal("18350.00")
     telegram_bot_token: str = ""

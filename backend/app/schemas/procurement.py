@@ -34,6 +34,17 @@ UserRole = Literal["OPERATOR", "APPROVER"]
 HitlActionType = Literal["APPROVE", "APPROVE_WITH_EDIT", "REJECT_WITH_CONSTRAINT"]
 
 
+class PreParsedSignalInput(BaseModel):
+    fx_rate_idr: Decimal | None = Field(default=None, gt=0)
+    supplier_price_hike_pct: Decimal = Field(default=Decimal("0"), ge=0, le=200)
+    import_delay_days: int = Field(default=0, ge=0, le=120)
+    material_mentioned: str = Field(default="")
+    prompt_injection_detected: bool = Field(default=False)
+    short_summary: str = Field(default="")
+    engine: str = Field(default="gemini-multimodal")
+    latency_ms: int = Field(default=0, ge=0)
+
+
 class ShockRunRequest(BaseModel):
     bom_code: str = Field(..., examples=["BOM-GARMENT-01"])
     raw_signal_text: str = Field(
@@ -51,6 +62,7 @@ class ShockRunRequest(BaseModel):
         default="OPERATOR",
         description="Demo persona submitting the run; the server assigns the name.",
     )
+    pre_parsed_signal: PreParsedSignalInput | None = Field(default=None)
 
 
 class SplitEditItem(BaseModel):

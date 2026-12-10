@@ -818,7 +818,12 @@ export function ProcurementConsole() {
 
   async function runAnalysisForRole(
     roleToUse: UserRole,
-    overrides?: { bom?: FactoryBom; text?: string; fxRate?: number }
+    overrides?: {
+      bom?: FactoryBom;
+      text?: string;
+      fxRate?: number;
+      preParsedSignal?: ExtractedFileSignal | null;
+    }
   ) {
     const targetBom = overrides?.bom ?? selectedBom;
     const numericFx = overrides?.fxRate ?? Number(fxInput);
@@ -848,6 +853,7 @@ export function ProcurementConsole() {
           fxBreachThresholdIdr: numericFxThreshold,
           marginFloorOverridePct: targetFloor,
           submittedByRole: roleToUse,
+          preParsedSignal: overrides?.preParsedSignal ?? null,
         });
         setRunsByBom((prev) => ({ ...prev, [targetBom.bomCode]: liveRun }));
         setActivePhaseText(null);
@@ -917,6 +923,7 @@ export function ProcurementConsole() {
         bom: matchedBom,
         text: extracted.extractedText,
         fxRate: extracted.fxRateIdr ? Math.round(extracted.fxRateIdr) : undefined,
+        preParsedSignal: extracted,
       });
     } catch (err) {
       setIsExtractingFile(false);

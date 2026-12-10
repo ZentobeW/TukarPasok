@@ -16,6 +16,7 @@ import psycopg
 from app.agent.orchestrator import (
     ALLOWED_UPLOAD_MIMES,
     MAX_UPLOAD_BYTES,
+    ParsedSignalOutput,
     get_orchestrator_metadata,
     parse_manager_constraint,
     parse_supplier_document,
@@ -358,7 +359,13 @@ async def extract_supplier_file(file: UploadFile = File(...)) -> dict[str, Any]:
     except RuntimeError as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from exc
     except Exception as exc:
-        detail = str(exc).splitlines()[0][:200]
+        err_text = str(exc)
+        if "429" in err_text or "RESOURCE_EXHAUSTED" in err_text:
+            raise HTTPException(
+                status_code=429,
+                detail="Gemini free-tier quota is temporarily full across all models. Wait ~30 seconds and retry, or paste the message text directly.",
+            ) from exc
+        detail = err_text.splitlines()[0][:160]
         raise HTTPException(
             status_code=502,
             detail=f"Gemini could not read the uploaded file ({detail}). Try a clearer screenshot or paste the text.",
@@ -419,12 +426,33 @@ def trigger_shock_run(payload: ShockRunRequest) -> ProcurementRunResponse:
     fx_snapshot = fetch_latest_fx()
     fallback_fx = Decimal(str(fx_snapshot["rate_idr"]))
 
-    # 1. Gemini 4 Hydrogen parses unstructured notice + prompt-injection defense
-    parsed = parse_supplier_signal(
-        payload.raw_signal_text,
-        fallback_fx=fallback_fx,
-        override_fx=payload.fx_rate_override_idr,
-    )
+    # 1. Reuse multimodal Gemini extraction when provided (saves a 2nd API call),
+    #    otherwise parse text with Gemini + deterministic prompt-injection defense.
+    if payload.pre_parsed_signal is not None:
+        from app.engine.costing import detect_prompt_injection
+
+        pre = payload.pre_parsed_signal
+        regex_injected, regex_patterns = detect_prompt_injection(payload.raw_signal_text)
+        fx_val = payload.fx_rate_override_idr or pre.fx_rate_idr or fallback_fx
+        parsed = ParsedSignalOutput(
+            fx_rate_idr=fx_val,
+            supplier_price_hike_pct=pre.supplier_price_hike_pct,
+            import_delay_days=pre.import_delay_days,
+            prompt_injection_detected=regex_injected or pre.prompt_injection_detected,
+            injection_patterns=regex_patterns,
+            material_mentioned=pre.material_mentioned,
+            short_summary=pre.short_summary
+            or f"Read uploaded file: +{pre.supplier_price_hike_pct}% hike, +{pre.import_delay_days}d delay.",
+            engine=pre.engine,
+            interaction_id=None,
+            latency_ms=pre.latency_ms,
+        )
+    else:
+        parsed = parse_supplier_signal(
+            payload.raw_signal_text,
+            fallback_fx=fallback_fx,
+            override_fx=payload.fx_rate_override_idr,
+        )
 
     margin_floor = payload.margin_floor_override_pct or Decimal(str(bom["target_margin_floor_pct"]))
     fx_threshold = payload.fx_breach_threshold_idr or settings.fx_breach_threshold_usd_idr

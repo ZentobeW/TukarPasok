@@ -194,12 +194,28 @@ def build_gemini_client() -> Any:
 _RETRYABLE_STATUS = {429, 500, 503}
 
 
+def _build_model_chain() -> list[str]:
+    raw = [
+        settings.gemini_model,
+        settings.gemini_fallback_model,
+        *settings.gemini_secondary_fallback_models.split(","),
+        "gemini-3.5-flash-lite",
+        "gemini-3.1-flash-lite",
+    ]
+    chain: list[str] = []
+    for item in raw:
+        m = item.strip()
+        if m and m not in chain:
+            chain.append(m)
+    return chain
+
+
 def _generate_structured(contents: Any, schema: type[BaseModel]) -> tuple[Any, str | None, str]:
     """Calls Gemini with a JSON response schema and validates the result with Pydantic.
 
     Accepts either a plain text prompt or a multimodal list of [prompt, types.Part].
-    Tries the primary model twice on overload errors (429/500/503), then the optional
-    fallback model once. Returns (parsed, response_id, model_used).
+    Rotates immediately across distinct model quota buckets on 429 RESOURCE_EXHAUSTED
+    or 500/503 overload so a single exhausted free-tier bucket never blocks extraction.
     """
     from google.genai import errors, types
 
@@ -209,23 +225,23 @@ def _generate_structured(contents: Any, schema: type[BaseModel]) -> tuple[Any, s
         response_mime_type="application/json",
         response_schema=schema,
     )
-    attempts = [settings.gemini_model, settings.gemini_model]
-    fallback_model = settings.gemini_fallback_model.strip()
-    if fallback_model and fallback_model != settings.gemini_model:
-        attempts.append(fallback_model)
+    models = _build_model_chain()
 
     last_error: Exception | None = None
-    for i, model in enumerate(attempts):
-        try:
-            response = client.models.generate_content(model=model, contents=contents, config=config)
-            parsed = schema.model_validate_json(response.text or "{}")
-            return parsed, getattr(response, "response_id", None), model
-        except errors.APIError as exc:
-            if exc.code not in _RETRYABLE_STATUS:
-                raise
-            last_error = exc
-            if i == 0:
-                time.sleep(1.0)
+    for model in models:
+        for attempt in range(2):
+            try:
+                response = client.models.generate_content(model=model, contents=contents, config=config)
+                parsed = schema.model_validate_json(response.text or "{}")
+                return parsed, getattr(response, "response_id", None), model
+            except errors.APIError as exc:
+                if exc.code not in _RETRYABLE_STATUS:
+                    raise
+                last_error = exc
+                if exc.code == 429:
+                    break  # Exhausted quota bucket: move immediately to next model
+                if attempt == 0:
+                    time.sleep(0.6)
     assert last_error is not None
     raise last_error
 
