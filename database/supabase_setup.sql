@@ -246,6 +246,12 @@ begin
       message = pg_catalog.format('HITL_VIOLATION: Only a run in WAITING_APPROVAL can be approved (current status %s).', old.status);
   end if;
 
+  if new.status = 'APPROVED_BY_HUMAN' and new.approved_by is not distinct from old.submitted_by then
+    raise exception using
+      errcode = 'P0001',
+      message = 'HITL_VIOLATION: Separation of duties. The person who submitted a run cannot approve it.';
+  end if;
+
   if new.status = 'DISPATCHED' then
     if new.hitl_decision not in ('APPROVED', 'APPROVED_WITH_EDIT')
        or new.approved_by is null

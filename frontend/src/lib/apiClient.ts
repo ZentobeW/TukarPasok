@@ -26,6 +26,8 @@ interface ApiRunResponse {
   run_code: string;
   session_id: string;
   bom_code: string;
+  submitted_by?: string;
+  submitted_by_role?: UserRole;
   status: string;
   lifecycle_stage: string;
   replan_iteration: number;
@@ -165,11 +167,7 @@ export async function fetchBackendHealth(): Promise<BackendHealth> {
   }
 }
 
-function mapApiRunToState(
-  api: ApiRunResponse,
-  bom: FactoryBom,
-  submittedByRole: UserRole
-): ProcurementRunState {
+function mapApiRunToState(api: ApiRunResponse, bom: FactoryBom): ProcurementRunState {
   const swappableItem = bom.items.find(
     (i) => i.originType === "IMPORTED" && !i.isBuyerNominated
   );
@@ -272,7 +270,7 @@ function mapApiRunToState(
   return {
     runCode: api.run_code,
     bomCode: api.bom_code,
-    submittedByRole,
+    submittedByRole: api.submitted_by_role ?? "OPERATOR",
     status: statusMap[api.status] ?? "WAITING_APPROVAL",
     replanIteration: api.replan_iteration,
     rawSignalText: api.raw_signal_text,
@@ -431,7 +429,6 @@ export async function runLiveShockAnalysis(params: {
       fx_rate_override_idr: params.fxRateOverrideIdr,
       fx_breach_threshold_idr: params.fxBreachThresholdIdr,
       margin_floor_override_pct: params.marginFloorOverridePct,
-      submitted_by: params.submittedByRole === "APPROVER" ? "Budi Santoso" : "PPIC Staff",
       submitted_by_role: params.submittedByRole,
     }),
   });
@@ -440,7 +437,7 @@ export async function runLiveShockAnalysis(params: {
     throw new Error(err.detail || `Backend returned HTTP ${res.status}`);
   }
   const data: ApiRunResponse = await res.json();
-  return mapApiRunToState(data, params.bom, params.submittedByRole);
+  return mapApiRunToState(data, params.bom);
 }
 
 export async function submitLiveHitlDecision(params: {
@@ -462,7 +459,6 @@ export async function submitLiveHitlDecision(params: {
     body: JSON.stringify({
       action: params.action,
       session_id: params.sessionId,
-      reviewer_name: "Budi Santoso (Procurement Manager)",
       reviewer_role: params.reviewerRole,
       constraint_note: params.constraintNote ?? null,
       save_as_policy: Boolean(params.saveAsPolicy),
@@ -477,7 +473,7 @@ export async function submitLiveHitlDecision(params: {
     throw new Error(err.detail || `Approval request failed (HTTP ${res.status})`);
   }
   const data: ApiRunResponse = await res.json();
-  return mapApiRunToState(data, params.bom, params.reviewerRole);
+  return mapApiRunToState(data, params.bom);
 }
 
 export async function triggerLiveVendorReply(runCode: string): Promise<{

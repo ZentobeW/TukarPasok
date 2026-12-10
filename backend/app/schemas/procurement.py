@@ -47,8 +47,10 @@ class ShockRunRequest(BaseModel):
     fx_rate_override_idr: Decimal | None = Field(default=None, gt=0)
     fx_breach_threshold_idr: Decimal | None = Field(default=None, gt=0)
     margin_floor_override_pct: Decimal | None = Field(default=None, gt=0, le=90)
-    submitted_by: str = Field(default="PPIC Staff")
-    submitted_by_role: UserRole = Field(default="OPERATOR")
+    submitted_by_role: UserRole = Field(
+        default="OPERATOR",
+        description="Demo persona submitting the run; the server assigns the name.",
+    )
 
 
 class SplitEditItem(BaseModel):
@@ -59,8 +61,10 @@ class SplitEditItem(BaseModel):
 class HitlDecisionRequest(BaseModel):
     action: HitlActionType
     session_id: str = Field(default="default", max_length=64)
-    reviewer_name: str = Field(default="Budi Santoso (Procurement Manager)")
-    reviewer_role: UserRole = Field(default="APPROVER")
+    reviewer_role: UserRole = Field(
+        default="APPROVER",
+        description="Demo persona deciding; the server assigns the name.",
+    )
     constraint_note: str | None = Field(
         default=None,
         max_length=1000,
@@ -146,6 +150,8 @@ class ProcurementRunResponse(BaseModel):
     run_code: str
     session_id: str
     bom_code: str
+    submitted_by: str = ""
+    submitted_by_role: UserRole = "OPERATOR"
     status: RunStatus
     lifecycle_stage: LifecycleStage
     replan_iteration: int

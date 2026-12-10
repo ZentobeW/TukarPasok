@@ -336,7 +336,7 @@ function buildInitialGarmentRun(): ProcurementRunState {
 
 export function ProcurementConsole() {
   const [dockView, setDockView] = useState<DockView>("workspace");
-  const [activeRole, setActiveRole] = useState<UserRole>("APPROVER");
+  const [activeRole, setActiveRole] = useState<UserRole>("OPERATOR");
   const [selectedBomCode, setSelectedBomCode] = useState<string>(SYNTHETIC_BOMS[0].bomCode);
   const [runsByBom, setRunsByBom] = useState<Record<string, ProcurementRunState>>(() => ({
     [SYNTHETIC_BOMS[0].bomCode]: buildInitialGarmentRun(),
@@ -966,6 +966,12 @@ export function ProcurementConsole() {
 
   async function handleApprove(decisionType: "APPROVED" | "APPROVED_WITH_EDIT") {
     if (!activeRun || activeRole !== "APPROVER") return;
+    if (activeRun.submittedByRole === activeRole) {
+      setManualEditError(
+        "Separation of duties: you submitted this run, so you cannot approve it. Submit it as PPIC Operator, then approve as Manager."
+      );
+      return;
+    }
 
     if (isLiveBackend && !activeRun.runCode.startsWith("RUN-TP-")) {
       const editedAllocations =
@@ -1995,6 +2001,13 @@ export function ProcurementConsole() {
                               Switch to Manager
                             </button>
                           </div>
+                        ) : activeRun.submittedByRole === "APPROVER" ? (
+                          <span className="inline-flex items-center gap-1.5 text-xs text-[var(--ink-secondary)]">
+                            <LockIcon className="h-4 w-4 text-[var(--gold-ink)]" />
+                            <span>
+                              You submitted this run, so someone else must approve it. Run it again as PPIC Operator.
+                            </span>
+                          </span>
                         ) : (
                           <span className="inline-flex items-center gap-1.5 text-xs text-[var(--ink-secondary)]">
                             <LockIcon className="h-4 w-4 text-[var(--teal)]" />
@@ -2018,7 +2031,7 @@ export function ProcurementConsole() {
                           <button
                             id="edit-split-btn"
                             type="button"
-                            disabled={activeRole !== "APPROVER"}
+                            disabled={activeRole !== "APPROVER" || activeRun.submittedByRole === "APPROVER"}
                             onClick={handleOpenEditSplit}
                             className="btn-transition min-h-[44px] rounded-lg border border-[var(--border-control)] bg-[var(--bg-surface)] px-4 text-sm font-medium text-[var(--ink-primary)] hover:bg-[var(--bg-well)] disabled:opacity-45"
                           >
@@ -2027,7 +2040,7 @@ export function ProcurementConsole() {
                           <button
                             id="approve-rfq-btn"
                             type="button"
-                            disabled={activeRole !== "APPROVER"}
+                            disabled={activeRole !== "APPROVER" || activeRun.submittedByRole === "APPROVER"}
                             onClick={() => handleApprove("APPROVED")}
                             className="btn-transition min-h-[44px] rounded-lg bg-[var(--teal-btn-bg)] px-4 text-sm font-semibold text-[var(--teal-btn-ink)] hover:bg-[var(--teal-btn-hover)] disabled:opacity-45"
                           >

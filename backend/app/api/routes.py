@@ -19,6 +19,7 @@ from app.agent.orchestrator import (
     parse_supplier_signal,
 )
 from app.config import settings
+from app.identity import persona_for
 from app.db.connection import check_db_health
 from app.db.repository import (
     approve_and_dispatch_in_db,
@@ -149,6 +150,8 @@ def _build_run_response(
     *,
     run_code: str,
     session_id: str,
+    submitted_by: str,
+    submitted_by_role: str,
     bom: dict[str, Any],
     swappable_item: dict[str, Any],
     raw_signal_text: str,
@@ -196,6 +199,8 @@ def _build_run_response(
     return ProcurementRunResponse(
         run_code=run_code,
         session_id=session_id,
+        submitted_by=submitted_by,
+        submitted_by_role=submitted_by_role,
         bom_code=bom["bom_code"],
         status=status,
         lifecycle_stage=lifecycle_stage,
@@ -335,6 +340,7 @@ def trigger_shock_run(payload: ShockRunRequest) -> ProcurementRunResponse:
     if not swappable_item:
         raise HTTPException(status_code=400, detail="BOM has no swappable imported material.")
 
+    submitter = persona_for(payload.submitted_by_role)
     fx_snapshot = fetch_latest_fx()
     fallback_fx = Decimal(str(fx_snapshot["rate_idr"]))
 
@@ -558,8 +564,8 @@ def trigger_shock_run(payload: ShockRunRequest) -> ProcurementRunResponse:
         session_id=payload.session_id,
         run_code=run_code,
         bom_id=int(bom["id"]),
-        submitted_by=payload.submitted_by,
-        submitted_by_role=payload.submitted_by_role,
+        submitted_by=submitter.name,
+        submitted_by_role=submitter.role,
         trigger_type="COMBINED" if parsed.supplier_price_hike_pct > 0 else "FX_SHOCK",
         raw_signal_text=payload.raw_signal_text,
         prompt_injection_detected=parsed.prompt_injection_detected,
@@ -583,6 +589,8 @@ def trigger_shock_run(payload: ShockRunRequest) -> ProcurementRunResponse:
     return _build_run_response(
         run_code=run_code,
         session_id=payload.session_id,
+        submitted_by=submitter.name,
+        submitted_by_role=submitter.role,
         bom=bom,
         swappable_item=swappable_item,
         raw_signal_text=payload.raw_signal_text,
@@ -628,6 +636,16 @@ async def submit_hitl_decision(run_code: str, payload: HitlDecisionRequest) -> P
         raise HTTPException(
             status_code=409,
             detail=f"Run '{run_code}' is {run['status']}; {payload.action} is not allowed in this state.",
+        )
+
+    reviewer = persona_for(payload.reviewer_role)
+    if payload.action != "REJECT_WITH_CONSTRAINT" and run["submitted_by"] == reviewer.name:
+        raise HTTPException(
+            status_code=403,
+            detail=(
+                "Separation of duties: you submitted this run, so you cannot approve it. "
+                "Submit the run as PPIC Operator, then approve it as Manager."
+            ),
         )
 
     bom = fetch_bom_by_code(run["bom_code"])
@@ -708,7 +726,7 @@ async def submit_hitl_decision(run_code: str, payload: HitlDecisionRequest) -> P
                         rule_label=f"Skip {code}",
                         rule_type="EXCLUDE_SUPPLIER",
                         rule_value={"supplier_code": code},
-                        created_by=payload.reviewer_name,
+                        created_by=reviewer.name,
                     )
                 if parsed_c.max_spec_delta_pct is not None:
                     insert_approver_policy(
@@ -716,7 +734,7 @@ async def submit_hitl_decision(run_code: str, payload: HitlDecisionRequest) -> P
                         rule_label=f"Max spec variance +/-{parsed_c.max_spec_delta_pct}%",
                         rule_type="MAX_SPEC_DELTA",
                         rule_value={"max_spec_delta_pct": float(parsed_c.max_spec_delta_pct)},
-                        created_by=payload.reviewer_name,
+                        created_by=reviewer.name,
                     )
                 if parsed_c.max_lead_days is not None:
                     insert_approver_policy(
@@ -724,7 +742,7 @@ async def submit_hitl_decision(run_code: str, payload: HitlDecisionRequest) -> P
                         rule_label=f"Delivery max {parsed_c.max_lead_days} days",
                         rule_type="MAX_LEAD_DAYS",
                         rule_value={"max_lead_days": parsed_c.max_lead_days},
-                        created_by=payload.reviewer_name,
+                        created_by=reviewer.name,
                     )
 
         if payload.relaxed_max_lead_days is not None:
@@ -771,10 +789,10 @@ async def submit_hitl_decision(run_code: str, payload: HitlDecisionRequest) -> P
                 "step_order": next_step_order,
                 "step_type": "HUMAN_DECISION",
                 "tool_name": "parse_manager_constraint",
-                "summary": f"{payload.reviewer_name}: {note_summary}",
+                "summary": f"{reviewer.name}: {note_summary}",
                 "payload_json": {
                     "engine": engine_label,
-                    "reviewer": payload.reviewer_name,
+                    "reviewer": reviewer.name,
                     "constraints": updated_constraints,
                 },
                 "latency_ms": parse_ms,
@@ -840,6 +858,8 @@ async def submit_hitl_decision(run_code: str, payload: HitlDecisionRequest) -> P
         return _build_run_response(
             run_code=run_code,
             session_id=refreshed["session_id"],
+            submitted_by=refreshed["submitted_by"],
+            submitted_by_role=refreshed["submitted_by_role"],
             bom=bom,
             swappable_item=swappable_item,
             raw_signal_text=refreshed["raw_signal_text"],
@@ -934,7 +954,7 @@ async def submit_hitl_decision(run_code: str, payload: HitlDecisionRequest) -> P
         "rfq_code": rfq_code,
         "run_code": run_code,
         "bom_code": bom["bom_code"],
-        "approved_by": payload.reviewer_name,
+        "approved_by": reviewer.name,
         "mills": [
             {
                 "supplier_code": sup["supplier_code"],
@@ -953,9 +973,9 @@ async def submit_hitl_decision(run_code: str, payload: HitlDecisionRequest) -> P
         "step_order": next_step_order,
         "step_type": "HUMAN_DECISION",
         "tool_name": "submit_hitl_decision",
-        "summary": f"{payload.reviewer_name} approved the local mill split ({decision_label}).",
+        "summary": f"{reviewer.name} approved the local mill split ({decision_label}).",
         "payload_json": {
-            "reviewer": payload.reviewer_name,
+            "reviewer": reviewer.name,
             "role": payload.reviewer_role,
             "decision": decision_label,
         },
@@ -968,7 +988,7 @@ async def submit_hitl_decision(run_code: str, payload: HitlDecisionRequest) -> P
         approved_at = approve_and_dispatch_in_db(
             run_id=int(run["id"]),
             hitl_decision=decision_label,
-            reviewer_name=payload.reviewer_name,
+            reviewer_name=reviewer.name,
             reviewer_role=payload.reviewer_role,
             hitl_notes=payload.constraint_note,
             proposed_cogs_per_unit_idr=proposed_cogs,
@@ -1058,7 +1078,7 @@ async def submit_hitl_decision(run_code: str, payload: HitlDecisionRequest) -> P
         pdf_url=pdf_url,
         webhook_target=webhook_res["webhook_target"],
         webhook_status=webhook_res["webhook_status"],
-        approved_by=payload.reviewer_name,
+        approved_by=reviewer.name,
         approved_at=approved_at,
         lifecycle_stage="SAMPLE_REQUESTED",
         vendor_payload_json=vendor_payload,
@@ -1068,6 +1088,8 @@ async def submit_hitl_decision(run_code: str, payload: HitlDecisionRequest) -> P
     return _build_run_response(
         run_code=run_code,
         session_id=refreshed["session_id"],
+        submitted_by=refreshed["submitted_by"],
+        submitted_by_role=refreshed["submitted_by_role"],
         bom=bom,
         swappable_item=swappable_item,
         raw_signal_text=refreshed["raw_signal_text"],
@@ -1085,7 +1107,7 @@ async def submit_hitl_decision(run_code: str, payload: HitlDecisionRequest) -> P
         suppliers_by_code=suppliers_by_code,
         active_constraints=current_constraints,
         trace_steps=refreshed["trace_steps"],
-        agent_summary=f"Approved by {payload.reviewer_name}. Sample request {rfq_code} sent.",
+        agent_summary=f"Approved by {reviewer.name}. Sample request {rfq_code} sent.",
         dispatch=dispatch_out,
     )
 
