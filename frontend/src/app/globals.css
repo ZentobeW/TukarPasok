@@ -89,6 +89,19 @@ html[data-theme="dark"] {
 
   body {
     min-height: 100dvh;
+    overflow-x: clip;
+  }
+
+  button:not(:disabled),
+  a[href],
+  select,
+  summary,
+  label[for] {
+    cursor: pointer;
+  }
+
+  button:disabled {
+    cursor: not-allowed;
   }
 
   h1,
@@ -604,6 +617,7 @@ html[data-theme="dark"] {
 /* Popover menus (native popover: light dismiss, Esc, top layer). */
 .menu {
   min-width: 260px;
+  max-width: calc(100vw - 24px);
   padding: 6px;
   border: 1px solid var(--border);
   border-radius: var(--r-lg);

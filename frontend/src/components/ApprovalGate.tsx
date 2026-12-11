@@ -100,58 +100,69 @@ export function ApprovalGate() {
           </form>
         ) : null}
 
-        <div className="flex flex-wrap items-center gap-3 p-3 pl-4">
-          <span aria-hidden="true" className="hidden h-9 w-9 shrink-0 items-center justify-center rounded-full bg-surface-2 sm:flex">
-            <LockSimpleIcon size={17} weight="bold" />
-          </span>
-          <div className="min-w-0 flex-1">
-            <p className="text-[14px] font-semibold">{t.gate.waiting}</p>
-            <p className="truncate text-[12.5px] text-muted">
-              {selfSubmitted ? t.gate.selfShort : fmt(t.gate.byShort, { name: personaName(run.submittedByRole) })}
-            </p>
+        <div className="flex flex-col gap-3 p-3.5 sm:flex-row sm:flex-wrap sm:items-center sm:p-3 sm:pl-4">
+          <div className="flex min-w-0 flex-1 items-center gap-3">
+            <span aria-hidden="true" className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-surface-2">
+              <LockSimpleIcon size={17} weight="bold" />
+            </span>
+            <div className="min-w-0 flex-1">
+              <p className="text-[14px] font-semibold">{t.gate.waiting}</p>
+              <p className="truncate text-[12.5px] text-muted">
+                {selfSubmitted ? t.gate.selfShort : fmt(t.gate.byShort, { name: personaName(run.submittedByRole) })}
+              </p>
+            </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-1.5">
+          <div className="flex w-full flex-col gap-2 sm:w-auto sm:flex-row sm:flex-wrap sm:items-center sm:gap-1.5">
             {!isManager ? (
-              <button type="button" className="btn btn-secondary" onClick={() => c.setActiveRole("APPROVER")}>
+              <button type="button" className="btn btn-secondary min-h-[44px] w-full sm:min-h-0 sm:w-auto" onClick={() => c.setActiveRole("APPROVER")}>
                 <UserSwitchIcon size={16} />
                 {t.gate.switchToManager}
               </button>
             ) : selfSubmitted ? (
-              <button type="button" className="btn btn-tertiary" onClick={c.handleRerunAsStaff} disabled={busy}>
+              <button type="button" className="btn btn-tertiary min-h-[44px] w-full sm:min-h-0 sm:w-auto" onClick={c.handleRerunAsStaff} disabled={busy}>
                 {t.gate.rerunStaff}
               </button>
             ) : (
               <>
                 <button
                   type="button"
-                  className="btn btn-ghost btn-icon"
-                  aria-expanded={c.showEditBox}
-                  onClick={c.handleOpenEditSplit}
+                  className="btn btn-primary min-h-[48px] w-full sm:order-3 sm:ml-1 sm:min-h-0 sm:w-auto"
+                  onClick={() => c.handleApprove("APPROVED")}
                   disabled={busy}
-                  aria-label={t.gate.adjust}
-                  data-tip={t.gate.adjust}
                 >
-                  <PencilSimpleIcon size={18} />
-                </button>
-                <button
-                  type="button"
-                  className="btn btn-ghost btn-icon"
-                  aria-expanded={c.showRejectBox}
-                  onClick={() => {
-                    c.setShowEditBox(false);
-                    c.setShowRejectBox(!c.showRejectBox);
-                  }}
-                  disabled={busy}
-                  aria-label={t.gate.requestChanges}
-                  data-tip={t.gate.requestChanges}
-                >
-                  <ChatCircleTextIcon size={18} />
-                </button>
-                <button type="button" className="btn btn-primary ml-1" onClick={() => c.handleApprove("APPROVED")} disabled={busy}>
                   {busy ? <progress className="spinner" aria-label={t.common.busy} /> : <PaperPlaneTiltIcon size={16} weight="fill" />}
                   <span>{t.gate.approve}</span>
                 </button>
+                <div className="grid grid-cols-2 gap-2.5 sm:order-1 sm:flex sm:gap-1.5">
+                  <button
+                    type="button"
+                    className="btn btn-tertiary min-h-[44px] w-full sm:btn-ghost sm:btn-icon sm:min-h-0 sm:w-9 sm:border-transparent sm:bg-transparent"
+                    aria-expanded={c.showEditBox}
+                    onClick={c.handleOpenEditSplit}
+                    disabled={busy}
+                    aria-label={t.gate.adjust}
+                    data-tip={t.gate.adjust}
+                  >
+                    <PencilSimpleIcon size={17} />
+                    <span className="sm:sr-only">{t.gate.adjust}</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-tertiary min-h-[44px] w-full sm:btn-ghost sm:btn-icon sm:min-h-0 sm:w-9 sm:border-transparent sm:bg-transparent"
+                    aria-expanded={c.showRejectBox}
+                    onClick={() => {
+                      c.setShowEditBox(false);
+                      c.setShowRejectBox(!c.showRejectBox);
+                    }}
+                    disabled={busy}
+                    aria-label={t.gate.requestChanges}
+                    data-tip={t.gate.requestChanges}
+                  >
+                    <ChatCircleTextIcon size={17} />
+                    <span className="sm:sr-only">{t.gate.requestChanges}</span>
+                  </button>
+                </div>
               </>
             )}
           </div>
@@ -176,30 +187,40 @@ export function ApprovalGate() {
 
     return (
       <>
-        <div className="flex flex-wrap items-center gap-3 p-3 pl-4">
-          <span aria-hidden="true" className="hidden h-9 w-9 shrink-0 items-center justify-center rounded-full bg-accent-soft text-accent-ink sm:flex">
-            <CheckCircleIcon size={20} weight="fill" />
-          </span>
-          <div className="min-w-0 flex-1">
-            <p className="text-[14px] font-semibold" title={d.rfqCode}>
-              {stage}
-            </p>
-            <p className="truncate text-[12.5px] text-muted">
-              {t.gate.approvedBy} {approver}
-            </p>
+        <div className="flex flex-col gap-3 p-3.5 sm:flex-row sm:flex-wrap sm:items-center sm:p-3 sm:pl-4">
+          <div className="flex min-w-0 flex-1 items-center gap-3">
+            <span aria-hidden="true" className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-accent-soft text-accent-ink">
+              <CheckCircleIcon size={20} weight="fill" />
+            </span>
+            <div className="min-w-0 flex-1">
+              <p className="text-[14px] font-semibold" title={d.rfqCode}>
+                {stage}
+              </p>
+              <p className="truncate text-[12.5px] text-muted">
+                {t.gate.approvedBy} {approver}
+              </p>
+            </div>
           </div>
-          <div className="flex flex-wrap items-center gap-1.5">
+          <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto sm:gap-1.5">
             {awaitingReply ? (
-              <button type="button" className="btn btn-ghost btn-sm" onClick={c.handleSimulateVendorReply}>
+              <button type="button" className="btn btn-ghost btn-sm min-h-[40px] sm:min-h-0" onClick={c.handleSimulateVendorReply}>
                 {t.gate.simulateReply}
               </button>
             ) : null}
             {d.pdfUrl ? (
-              <a className="btn btn-ghost btn-icon" href={d.pdfUrl} target="_blank" rel="noreferrer" aria-label={t.gate.pdf} data-tip={t.gate.pdf}>
+              <a
+                className="btn btn-tertiary min-h-[44px] flex-1 sm:btn-ghost sm:btn-icon sm:min-h-0 sm:flex-none sm:border-transparent sm:bg-transparent"
+                href={d.pdfUrl}
+                target="_blank"
+                rel="noreferrer"
+                aria-label={t.gate.pdf}
+                data-tip={t.gate.pdf}
+              >
                 <FilePdfIcon size={18} />
+                <span className="sm:sr-only">{t.gate.pdf}</span>
               </a>
             ) : null}
-            <button type="button" className="btn btn-secondary" onClick={() => c.setRfqDialogOpen(true)}>
+            <button type="button" className="btn btn-secondary min-h-[44px] flex-1 sm:min-h-0 sm:flex-none" onClick={() => c.setRfqDialogOpen(true)}>
               <FileTextIcon size={16} />
               {t.gate.viewSheet}
             </button>

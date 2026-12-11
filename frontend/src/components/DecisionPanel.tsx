@@ -86,10 +86,13 @@ function StatusPill({ status, code }: { status: RunStatus; code: string }) {
 
 function Stat({ label, value, sub, i }: { label: string; value: string; sub?: React.ReactNode; i: number }) {
   return (
-    <div className="enter flex min-w-0 flex-col gap-1 border-border py-4 pr-4 even:border-l even:pl-5 [&:nth-child(n+3)]:border-t xl:border-t-0! xl:px-5 xl:first:pl-0 xl:[&+&]:border-l" style={{ "--i": i } as React.CSSProperties}>
-      <span className="truncate text-[12.5px] text-muted">{label}</span>
-      <Rolling text={value} delay={i * 80} className="num truncate text-[17px] font-semibold tracking-[-0.01em]" />
-      {sub ? <span className="num flex items-center gap-1 text-[12px] text-muted">{sub}</span> : null}
+    <div
+      className="enter flex min-w-0 flex-col gap-1 rounded-[10px] border border-border bg-surface p-3 md:rounded-none md:border-0 md:bg-transparent md:py-4 md:pr-4 md:even:border-l md:even:pl-5 md:[&:nth-child(n+3)]:border-t xl:border-t-0! xl:px-5 xl:first:pl-0 xl:[&+&]:border-l"
+      style={{ "--i": i } as React.CSSProperties}
+    >
+      <span className="truncate text-[12px] text-muted md:text-[12.5px]">{label}</span>
+      <Rolling text={value} delay={i * 80} className="num truncate text-[15.5px] font-semibold tracking-[-0.01em] md:text-[17px]" />
+      {sub ? <span className="num flex items-center gap-1 text-[11.5px] text-muted md:text-[12px]">{sub}</span> : null}
     </div>
   );
 }
@@ -153,13 +156,13 @@ export function DecisionPanel({ onOpenTrace }: { onOpenTrace: () => void }) {
         </p>
       ) : null}
 
-      {/* Hero: one big number, then the rail that explains it. */}
-      <div className="grid grid-cols-1 items-center gap-x-12 gap-y-6 xl:grid-cols-[auto_minmax(0,1fr)]">
+      {/* Hero: one big number, then the rail that explains it. Card container on phones, open canvas on tablet+. */}
+      <div className="grid grid-cols-1 items-center gap-x-10 gap-y-5 rounded-[12px] border border-border bg-surface p-4 md:rounded-none md:border-0 md:bg-transparent md:p-0 xl:grid-cols-[auto_minmax(0,1fr)] xl:gap-x-12">
         <div className="enter">
-          <p className="text-[13px] text-muted">{hasPlan ? t.decision.afterPlan : t.decision.margin}</p>
+          <p className="text-[12.5px] text-muted md:text-[13px]">{hasPlan ? t.decision.afterPlan : t.decision.margin}</p>
           <Rolling
             text={pct(hasPlan ? plan.proposedMarginPct : shock.shockedMarginPct)}
-            className={`num mt-1 text-[56px] font-semibold tracking-[-0.04em] sm:text-[68px] ${hasPlan ? "text-accent-ink" : shock.breachesFloor ? "text-danger" : ""}`}
+            className={`num mt-1 text-[48px] font-semibold tracking-[-0.04em] sm:text-[56px] lg:text-[68px] ${hasPlan ? "text-accent-ink" : shock.breachesFloor ? "text-danger" : ""}`}
           />
           <div className="mt-2 flex flex-wrap items-center gap-2">
             {hasPlan ? (
@@ -182,7 +185,7 @@ export function DecisionPanel({ onOpenTrace }: { onOpenTrace: () => void }) {
         <MarginRail rows={rows} floor={floor} />
       </div>
 
-      <div className="mt-8 grid grid-cols-2 border-y border-border xl:grid-cols-4">
+      <div className="mt-4 grid grid-cols-2 gap-2.5 md:mt-8 md:gap-0 md:border-y md:border-border xl:grid-cols-4">
         <Stat
           i={1}
           label={t.decision.unitCost}
@@ -301,7 +304,44 @@ export function DecisionPanel({ onOpenTrace }: { onOpenTrace: () => void }) {
           ) : null}
         </div>
 
-        <div className="overflow-x-auto">
+        {/* Mobile stacked mill split cards: zero horizontal scroll on narrow screens. */}
+        <ul className="flex flex-col gap-2.5 md:hidden">
+          {plan.allocations.map((a, i) => (
+            <li key={a.supplierCode} className="card enter flex flex-col gap-1.5 p-3.5" style={{ "--i": i + 4 } as React.CSSProperties}>
+              <div className="flex items-start justify-between gap-2">
+                <span className="flex items-center gap-1.5 text-[14px] font-medium">
+                  {a.supplierName.replace(" (Synthetic)", "")}
+                  {a.hasTkdnCert ? (
+                    <span className="text-muted" aria-label={t.decision.tkdn}>
+                      <SealCheckIcon size={15} weight="fill" />
+                    </span>
+                  ) : null}
+                </span>
+                <span className="num shrink-0 text-[14px] font-semibold text-accent-ink">
+                  {a.allocatedQty.toLocaleString(locale)} {a.unitOfMeasure}
+                </span>
+              </div>
+              <div className="flex items-center justify-between gap-2 text-[12.5px] text-muted">
+                <span>
+                  {a.region.split(",")[0]} · {a.leadDays} {t.decision.days}
+                </span>
+                <span className="num">
+                  {formatIdr(a.unitPriceIdr)} · <strong className="font-semibold text-fg">{formatIdr(a.subtotalIdr)}</strong>
+                </span>
+              </div>
+            </li>
+          ))}
+          <li className="flex items-center justify-between rounded-[10px] bg-surface-2 px-3.5 py-2.5 text-[12.5px]">
+            <span className="font-semibold">
+              {t.decision.total} · {plan.totalAllocatedQty.toLocaleString(locale)} {run.shock.unitOfMeasure}
+            </span>
+            <span className="num font-semibold">
+              {formatIdr(plan.totalMaterialCostIdr)} · {plan.maxDeliveryDays} {t.decision.days}
+            </span>
+          </li>
+        </ul>
+
+        <div className="hidden overflow-x-auto md:block">
           <table className="data-table">
             <thead>
               <tr>

@@ -32,11 +32,11 @@ export function Workspace() {
           </>
         }
       >
-        <div className="relative -ml-2 inline-flex max-w-full items-center gap-2 rounded-[8px] px-2 py-0.5 has-[select:focus-visible]:outline-2 has-[select:focus-visible]:outline-[var(--focus)] has-[select:hover]:bg-surface-2 has-[select:focus-visible]:outline">
-          <h1 className="truncate text-[24px] sm:text-[28px]">
+        <div className="relative -ml-2 inline-flex max-w-full items-center gap-1.5 rounded-[8px] px-2 py-0.5 has-[select:focus-visible]:outline-2 has-[select:focus-visible]:outline-[var(--focus)] has-[select:hover]:bg-surface-2 has-[select:focus-visible]:outline sm:gap-2">
+          <h1 className="truncate text-[19px] sm:text-[24px] lg:text-[28px]">
             {bom.productName}
           </h1>
-          <CaretDownIcon size={18} weight="bold" className="shrink-0 text-muted" />
+          <CaretDownIcon size={17} weight="bold" className="shrink-0 text-muted" />
           <label htmlFor={bomId} className="sr-only">
             {t.notice.order}
           </label>
@@ -55,9 +55,13 @@ export function Workspace() {
         </div>
       </PageHeader>
 
-      <div className="grid grid-cols-1 items-start gap-8 lg:grid-cols-[minmax(320px,380px)_minmax(0,1fr)] xl:gap-12">
-        <NoticePanel />
-        <DecisionPanel onOpenTrace={() => setTraceOpen(true)} />
+      <div className="grid grid-cols-1 items-start gap-6 md:gap-8 lg:grid-cols-[minmax(320px,380px)_minmax(0,1fr)] xl:gap-12">
+        <div className="order-2 lg:order-1">
+          <NoticePanel />
+        </div>
+        <div className="order-1 min-w-0 lg:order-2">
+          <DecisionPanel onOpenTrace={() => setTraceOpen(true)} />
+        </div>
       </div>
 
       <TraceDrawer open={traceOpen} onClose={() => setTraceOpen(false)} />

@@ -54,11 +54,14 @@ function useThemeChoice(): [ThemeChoice, (t: ThemeChoice) => void] {
   return [theme, apply];
 }
 
-/** Icon rail on tablet and up, a top strip on phones. */
+/** Icon rail on tablet and up, slim 54px utility bar on phones (nav moves to MobileTabBar). */
 export function Rail() {
   const c = useC();
-  const { t, lang, setLang } = useLang();
+  const { t, lang, setLang, locale } = useLang();
   const [theme, setTheme] = useThemeChoice();
+  const isManager = c.activeRole === "APPROVER";
+  const otherRole = isManager ? t.header.roleStaff : t.header.roleManager;
+  const persona = isManager ? t.header.roleManagerName : t.header.roleStaffName;
 
   const nav: Array<{ id: DockView; label: string; Icon: typeof FactoryIcon }> = [
     { id: "workspace", label: t.nav.workspace, Icon: SquaresFourIcon },
@@ -67,14 +70,14 @@ export function Rail() {
   ];
 
   return (
-    <aside className="sticky top-0 z-30 flex items-center gap-2 border-b border-border bg-bg/90 px-4 py-2.5 backdrop-blur-sm md:h-dvh md:flex-col md:gap-0 md:border-b-0 md:border-r md:px-0 md:py-4">
+    <aside className="sticky top-0 z-30 flex h-[54px] items-center gap-2 border-b border-border bg-bg/95 px-4 backdrop-blur-sm md:h-dvh md:flex-col md:gap-0 md:border-b-0 md:border-r md:px-0 md:py-4">
       <span className="flex items-center gap-2 md:mb-6" title="TukarPasok">
-        <LogoMark size={30} />
+        <LogoMark size={28} />
         <Wordmark className="md:sr-only" />
       </span>
 
-      <nav aria-label={t.nav.label} className="ml-auto md:ml-0">
-        <ul className="flex gap-1 md:flex-col md:gap-2">
+      <nav aria-label={t.nav.label} className="hidden md:block">
+        <ul className="flex flex-col gap-2">
           {nav.map(({ id, label, Icon }) => {
             const active = c.dockView === id;
             return (
@@ -96,10 +99,43 @@ export function Rail() {
         </ul>
       </nav>
 
-      <div className="flex items-center gap-1 md:mt-auto md:flex-col md:gap-2">
+      {/* Mobile compact right utility cluster: live FX + persona + settings (44px hit areas via CSS). */}
+      <div className="ml-auto flex items-center gap-1.5 md:ml-0 md:mt-auto md:flex-col md:gap-2">
+        <button
+          type="button"
+          onClick={c.handleRefreshLiveFx}
+          disabled={c.isFetchingFx}
+          className="flex h-8 items-center gap-1.5 rounded-[8px] border border-border bg-surface px-2.5 text-[12.5px] font-semibold md:hidden"
+          aria-label={t.header.refreshFx}
+        >
+          <span
+            aria-hidden="true"
+            className={`h-1.5 w-1.5 shrink-0 rounded-full ${c.fxSourceLabel === "live" ? "bg-accent" : "bg-muted/45"}`}
+          />
+          <span className="num">{Number(c.fxInput || 0).toLocaleString(locale, { maximumFractionDigits: 2 })}</span>
+          {c.isFetchingFx ? (
+            <progress className="spinner !size-3" aria-label={t.common.loading} />
+          ) : c.fxJustRefreshed ? (
+            <CheckIcon size={13} weight="bold" className="text-accent-ink" />
+          ) : (
+            <ArrowsClockwiseIcon size={13} className="text-muted" />
+          )}
+        </button>
+
+        <button
+          type="button"
+          className="flex h-8 w-8 items-center justify-center rounded-full md:hidden"
+          onClick={() => c.setActiveRole(isManager ? "OPERATOR" : "APPROVER")}
+          aria-label={`${persona}. ${fmt(t.header.switchTo, { role: otherRole })}`}
+        >
+          <span aria-hidden="true" className="avatar !h-8 !w-8" data-role={c.activeRole}>
+            {isManager ? "B" : "R"}
+          </span>
+        </button>
+
         {c.backendChecked ? (
           <span
-            className={`flex h-10 w-10 items-center justify-center ${c.isLiveBackend ? "text-muted" : "text-warn"}`}
+            className={`hidden h-10 w-10 items-center justify-center md:flex ${c.isLiveBackend ? "text-muted" : "text-warn"}`}
             data-tip={c.isLiveBackend ? `${t.header.connectedTip} (${c.backendHealth.model})` : t.header.offlineTip}
             data-tip-side="right"
             tabIndex={0}
@@ -112,12 +148,12 @@ export function Rail() {
         <button
           type="button"
           popoverTarget="settings-menu"
-          className="btn btn-ghost btn-icon h-10 w-10 rounded-[10px]"
+          className="btn btn-ghost btn-icon h-9 w-9 rounded-[10px] md:h-10 md:w-10"
           aria-label={t.header.settings}
           data-tip={t.header.settings}
           data-tip-side="right"
         >
-          <GearSixIcon size={20} />
+          <GearSixIcon size={19} />
         </button>
 
         <div id="settings-menu" popover="auto" className="menu" data-side="right" aria-label={t.header.settings}>
@@ -167,7 +203,47 @@ export function Rail() {
   );
 }
 
-/** Page title on the left; rate, demo marker and persona on the right. */
+/** Thumb-zone labeled bottom navigation bar for phones (<768px). */
+export function MobileTabBar() {
+  const c = useC();
+  const { t } = useLang();
+
+  const nav: Array<{ id: DockView; label: string; Icon: typeof FactoryIcon }> = [
+    { id: "workspace", label: t.nav.workspace, Icon: SquaresFourIcon },
+    { id: "suppliers", label: t.nav.mills, Icon: FactoryIcon },
+    { id: "history", label: t.nav.history, Icon: ClockCounterClockwiseIcon },
+  ];
+
+  return (
+    <nav
+      aria-label={t.nav.label}
+      className="fixed inset-x-0 bottom-0 z-30 border-t border-border bg-surface/95 px-2 pb-[calc(8px+env(safe-area-inset-bottom))] pt-1.5 backdrop-blur-sm md:hidden"
+    >
+      <ul className="grid grid-cols-3 gap-1.5">
+        {nav.map(({ id, label, Icon }) => {
+          const active = c.dockView === id;
+          return (
+            <li key={id}>
+              <button
+                type="button"
+                onClick={() => c.setDockView(id)}
+                aria-current={active ? "page" : undefined}
+                className={`flex min-h-[48px] w-full flex-col items-center justify-center gap-0.5 rounded-[10px] px-2 text-[11px] font-medium transition ${
+                  active ? "bg-surface-2 text-fg" : "text-muted active:bg-surface-2/60"
+                }`}
+              >
+                <Icon size={19} weight={active ? "fill" : "regular"} aria-hidden="true" />
+                <span className="truncate">{label}</span>
+              </button>
+            </li>
+          );
+        })}
+      </ul>
+    </nav>
+  );
+}
+
+/** Page title on the left; rate and persona on the right (tablet/desktop only; mobile uses slim top bar). */
 export function PageHeader({ children, meta }: { children: React.ReactNode; meta?: React.ReactNode }) {
   const c = useC();
   const { t, locale } = useLang();
@@ -176,13 +252,13 @@ export function PageHeader({ children, meta }: { children: React.ReactNode; meta
   const persona = isManager ? t.header.roleManagerName : t.header.roleStaffName;
 
   return (
-    <header className="mb-8 flex flex-wrap items-start gap-x-6 gap-y-4">
-      <div className="min-w-[min(100%,260px)] flex-1">
+    <header className="mb-5 flex flex-wrap items-start gap-x-6 gap-y-3 md:mb-8">
+      <div className="min-w-[min(100%,240px)] flex-1">
         {children}
-        {meta ? <div className="mt-1.5 flex flex-wrap items-center gap-x-4 gap-y-1 text-[13px] text-muted">{meta}</div> : null}
+        {meta ? <div className="mt-1 flex flex-wrap items-center gap-x-3.5 gap-y-1 text-[12.5px] text-muted md:mt-1.5 md:text-[13px]">{meta}</div> : null}
       </div>
 
-      <div className="flex items-center gap-2">
+      <div className="hidden items-center gap-2 md:flex">
         <div
           className="flex h-9 items-center gap-1.5 rounded-[8px] border border-border bg-surface pl-3 pr-1"
           data-tip={(() => {

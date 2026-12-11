@@ -1,26 +1,54 @@
 "use client";
 
-import { useId } from "react";
-import { ArrowsClockwiseIcon, FileTextIcon, LightningIcon, PaperclipIcon, SlidersHorizontalIcon, WarningIcon, XIcon } from "@phosphor-icons/react";
+import { useId, useState } from "react";
+import { ArrowsClockwiseIcon, FileTextIcon, LightningIcon, PaperclipIcon, PencilSimpleIcon, SlidersHorizontalIcon, WarningIcon, XIcon } from "@phosphor-icons/react";
 import { useC } from "@/components/console-context";
 import { useLang } from "@/lib/i18n";
 
-/** The input: one composer card, the supplier message plus its tools. */
+/** The input: compact summary card on phones when a run exists, full sticky composer on tablet/desktop. */
 export function NoticePanel() {
   const c = useC();
-  const { t, locale } = useLang();
+  const { t, locale, tr } = useLang();
   const ids = { msg: useId(), fx: useId(), alert: useId(), floor: useId() };
+  const [mobileExpanded, setMobileExpanded] = useState(false);
   const bom = c.selectedBom;
   const message = c.signalDrafts[bom.bomCode] ?? "";
   const busy = Boolean(c.activePhaseText) || c.isExtractingFile;
   // One green action per view: once a plan waits for approval, approving is the main action.
   const primary = c.activeRun?.status !== "WAITING_APPROVAL";
+  const showCompactOnMobile = Boolean(c.activeRun) && !mobileExpanded && !c.isExtractingFile && !c.uploadError;
 
   return (
     <section aria-label={t.notice.title} className="lg:sticky lg:top-9">
+      {showCompactOnMobile ? (
+        <div className="card flex flex-col gap-2 p-3.5 md:hidden">
+          <div className="flex items-center justify-between gap-2">
+            <span className={`flex items-center gap-1.5 text-[12px] font-medium ${c.isFxThresholdBreached ? "text-warn" : "text-muted"}`}>
+              {c.isFxThresholdBreached ? <WarningIcon size={14} weight="bold" aria-hidden="true" /> : null}
+              <span>
+                {t.notice.title}
+                {c.isFxThresholdBreached ? ` · ${t.notice.aboveAlert}` : ""}
+              </span>
+            </span>
+            <button
+              type="button"
+              className="btn btn-tertiary btn-sm min-h-[36px] shrink-0"
+              onClick={() => setMobileExpanded(true)}
+            >
+              <PencilSimpleIcon size={14} aria-hidden="true" />
+              <span>{tr("Edit / Upload", "Ubah / Unggah")}</span>
+            </button>
+          </div>
+          <p className="line-clamp-2 text-[13px] leading-[1.5] text-muted">{message}</p>
+        </div>
+      ) : null}
+
       <form
-        onSubmit={c.handleAnalyzeSubmit}
-        className="composer card flex flex-col"
+        onSubmit={(e) => {
+          setMobileExpanded(false);
+          c.handleAnalyzeSubmit(e);
+        }}
+        className={`composer card flex-col ${showCompactOnMobile ? "hidden md:flex" : "flex"}`}
         data-drag={c.isDraggingFile}
         onDragOver={(e) => {
           e.preventDefault();
@@ -106,7 +134,7 @@ export function NoticePanel() {
                 <XIcon size={15} />
               </button>
             </div>
-            <div className="grid w-[300px] grid-cols-1 gap-3">
+            <div className="grid w-[min(300px,calc(100vw-48px))] grid-cols-1 gap-3">
               <div>
                 <div className="mb-1 flex items-center justify-between gap-2">
                   <label htmlFor={ids.fx} className="label !mb-0">

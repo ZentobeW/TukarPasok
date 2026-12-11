@@ -121,12 +121,12 @@ export function MillsView() {
   return (
     <section aria-labelledby="mills-title">
       <PageHeader meta={<span className="num">{fmt(t.ui.millsShort, { n: c.suppliers.length })}</span>}>
-        <h1 id="mills-title" className="text-[24px] sm:text-[28px]">
+        <h1 id="mills-title" className="text-[20px] sm:text-[24px] lg:text-[28px]">
           {t.mills.title}
         </h1>
       </PageHeader>
 
-      <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+      <div className="mb-4 flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between">
         <div className="seg max-w-full overflow-x-auto" role="group" aria-label={t.mills.filterLabel}>
           <button type="button" aria-pressed={c.supplierFilter === "ALL"} onClick={() => c.setSupplierFilter("ALL")}>
             {t.mills.all} <span className="num text-muted">{c.suppliers.length}</span>
@@ -137,86 +137,135 @@ export function MillsView() {
             </button>
           ))}
         </div>
-        <button type="button" className="btn btn-secondary" onClick={() => c.setShowAddMillForm(true)}>
+        <button type="button" className="btn btn-secondary min-h-[44px] w-full sm:min-h-0 sm:w-auto" onClick={() => c.setShowAddMillForm(true)}>
           <PlusIcon size={16} weight="bold" />
           {t.mills.add}
         </button>
       </div>
 
-      <div className="card overflow-x-auto">
-        {c.displayedSuppliers.length === 0 ? (
-          <div className="flex flex-col items-center gap-3 px-6 py-16 text-center text-muted">
-            <FactoryIcon size={28} />
-            <p>{t.mills.none}</p>
-          </div>
-        ) : (
-          <table className="data-table in-card">
-            <thead>
-              <tr>
-                <th scope="col">{t.mills.colMill}</th>
-                <th scope="col">{t.mills.colMaterial}</th>
-                <th scope="col" className="r">
-                  {t.mills.colPrice}
-                </th>
-                <th scope="col" className="r">
-                  {t.mills.colOrder}
-                </th>
-                <th scope="col" className="r">
-                  {t.mills.colLead}
-                </th>
-                <th scope="col" className="r">
-                  {t.mills.colSample}
-                </th>
-                <th scope="col" className="r">
-                  {t.mills.colOtd}
-                </th>
-                <th scope="col" className="r">
-                  {t.mills.colDefect}
-                </th>
-              </tr>
-            </thead>
-            <tbody>
-              {c.displayedSuppliers.map((s) => {
-                const inPlan = c.activeAllocatedCodes.has(s.supplierCode);
-                return (
-                  <tr key={s.supplierCode} className="row-hover">
-                    <td className="min-w-[220px]">
-                      <span className="flex flex-wrap items-center gap-1.5 font-medium">
-                        {s.supplierName.replace(" (Synthetic)", "")}
+      {c.displayedSuppliers.length === 0 ? (
+        <div className="card flex flex-col items-center gap-3 px-6 py-16 text-center text-muted">
+          <FactoryIcon size={28} />
+          <p>{t.mills.none}</p>
+        </div>
+      ) : (
+        <>
+          {/* Mobile ledger cards (<768px): zero horizontal table overflow. */}
+          <ul className="flex flex-col gap-2.5 md:hidden">
+            {c.displayedSuppliers.map((s) => {
+              const inPlan = c.activeAllocatedCodes.has(s.supplierCode);
+              return (
+                <li key={s.supplierCode} className="card flex flex-col gap-2.5 p-3.5">
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <span className="flex flex-wrap items-center gap-1.5 text-[14px] font-semibold">
+                        <span>{s.supplierName.replace(" (Synthetic)", "")}</span>
                         {s.hasTkdnCert ? (
-                          <span className="text-muted" data-tip={t.decision.tkdn} tabIndex={0} aria-label={t.decision.tkdn}>
+                          <span className="text-muted" aria-label={t.decision.tkdn}>
                             <SealCheckIcon size={15} weight="fill" />
                           </span>
                         ) : null}
-                        {inPlan ? <span className="pill pill-accent !h-5 !px-2 !text-[11.5px]">{t.mills.inPlan}</span> : null}
                       </span>
-                      <span className="block text-[12.5px] text-muted">{s.region}</span>
-                    </td>
-                    <td className="min-w-[160px]">
-                      {s.materialLabel}
-                      <span className="num block text-[12.5px] text-muted">
-                        {s.specValue} {s.specUnit}
+                      <span className="mt-0.5 block text-[12px] text-muted">
+                        {s.region} · {s.materialLabel} ({s.specValue} {s.specUnit})
                       </span>
-                    </td>
-                    <td className="r">{formatIdr(s.unitPriceIdr)}</td>
-                    <td className="r">
-                      {s.moqQty.toLocaleString(locale)}–{s.maxCapacityQty.toLocaleString(locale)} <span className="text-muted">{s.unitOfMeasure}</span>
-                    </td>
-                    <td className="r">
-                      {s.leadDays} <span className="text-muted">{t.decision.days}</span>
-                    </td>
-                    <td className="r">
-                      {s.sampleLeadDays} <span className="text-muted">{t.decision.days}</span>
-                    </td>
-                    <td className="r">{formatPct(s.otdRatePct, locale)}</td>
-                    <td className="r">{formatPct(s.defectRatePct, locale)}</td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-        )}
-      </div>
+                    </div>
+                    {inPlan ? <span className="pill pill-accent !h-5 shrink-0 !px-2 !text-[11px]">{t.mills.inPlan}</span> : null}
+                  </div>
+                  <div className="grid grid-cols-3 gap-2 border-t border-border pt-2.5">
+                    <div>
+                      <span className="block text-[11px] text-muted">{t.mills.colPrice}</span>
+                      <span className="num text-[13px] font-semibold">{formatIdr(s.unitPriceIdr)}</span>
+                    </div>
+                    <div>
+                      <span className="block text-[11px] text-muted">{t.mills.colOrder}</span>
+                      <span className="num text-[13px] font-semibold">
+                        {s.moqQty.toLocaleString(locale)}–{s.maxCapacityQty.toLocaleString(locale)}
+                      </span>
+                    </div>
+                    <div>
+                      <span className="block text-[11px] text-muted">
+                        {t.mills.colLead} · {t.mills.colOtd}
+                      </span>
+                      <span className="num text-[13px] font-semibold">
+                        {s.leadDays}d · {formatPct(s.otdRatePct, locale)}
+                      </span>
+                    </div>
+                  </div>
+                </li>
+              );
+            })}
+          </ul>
+
+          <div className="card hidden overflow-x-auto md:block">
+            <table className="data-table in-card">
+              <thead>
+                <tr>
+                  <th scope="col">{t.mills.colMill}</th>
+                  <th scope="col">{t.mills.colMaterial}</th>
+                  <th scope="col" className="r">
+                    {t.mills.colPrice}
+                  </th>
+                  <th scope="col" className="r">
+                    {t.mills.colOrder}
+                  </th>
+                  <th scope="col" className="r">
+                    {t.mills.colLead}
+                  </th>
+                  <th scope="col" className="r">
+                    {t.mills.colSample}
+                  </th>
+                  <th scope="col" className="r">
+                    {t.mills.colOtd}
+                  </th>
+                  <th scope="col" className="r">
+                    {t.mills.colDefect}
+                  </th>
+                </tr>
+              </thead>
+              <tbody>
+                {c.displayedSuppliers.map((s) => {
+                  const inPlan = c.activeAllocatedCodes.has(s.supplierCode);
+                  return (
+                    <tr key={s.supplierCode} className="row-hover">
+                      <td className="min-w-[220px]">
+                        <span className="flex flex-wrap items-center gap-1.5 font-medium">
+                          {s.supplierName.replace(" (Synthetic)", "")}
+                          {s.hasTkdnCert ? (
+                            <span className="text-muted" data-tip={t.decision.tkdn} tabIndex={0} aria-label={t.decision.tkdn}>
+                              <SealCheckIcon size={15} weight="fill" />
+                            </span>
+                          ) : null}
+                          {inPlan ? <span className="pill pill-accent !h-5 !px-2 !text-[11.5px]">{t.mills.inPlan}</span> : null}
+                        </span>
+                        <span className="block text-[12.5px] text-muted">{s.region}</span>
+                      </td>
+                      <td className="min-w-[160px]">
+                        {s.materialLabel}
+                        <span className="num block text-[12.5px] text-muted">
+                          {s.specValue} {s.specUnit}
+                        </span>
+                      </td>
+                      <td className="r">{formatIdr(s.unitPriceIdr)}</td>
+                      <td className="r">
+                        {s.moqQty.toLocaleString(locale)}–{s.maxCapacityQty.toLocaleString(locale)} <span className="text-muted">{s.unitOfMeasure}</span>
+                      </td>
+                      <td className="r">
+                        {s.leadDays} <span className="text-muted">{t.decision.days}</span>
+                      </td>
+                      <td className="r">
+                        {s.sampleLeadDays} <span className="text-muted">{t.decision.days}</span>
+                      </td>
+                      <td className="r">{formatPct(s.otdRatePct, locale)}</td>
+                      <td className="r">{formatPct(s.defectRatePct, locale)}</td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        </>
+      )}
 
       <AddMillDialog />
     </section>
