@@ -86,7 +86,7 @@ function StatusPill({ status, code }: { status: RunStatus; code: string }) {
 
 function Stat({ label, value, sub, i }: { label: string; value: string; sub?: React.ReactNode; i: number }) {
   return (
-    <div className="enter flex min-w-0 flex-col gap-1 py-4 sm:px-5 sm:first:pl-0 sm:[&+&]:border-l sm:[&+&]:border-border" style={{ "--i": i } as React.CSSProperties}>
+    <div className="enter flex min-w-0 flex-col gap-1 border-border py-4 pr-4 even:border-l even:pl-5 [&:nth-child(n+3)]:border-t xl:border-t-0! xl:px-5 xl:first:pl-0 xl:[&+&]:border-l" style={{ "--i": i } as React.CSSProperties}>
       <span className="truncate text-[12.5px] text-muted">{label}</span>
       <Rolling text={value} delay={i * 80} className="num truncate text-[17px] font-semibold tracking-[-0.01em]" />
       {sub ? <span className="num flex items-center gap-1 text-[12px] text-muted">{sub}</span> : null}
@@ -182,7 +182,7 @@ export function DecisionPanel({ onOpenTrace }: { onOpenTrace: () => void }) {
         <MarginRail rows={rows} floor={floor} />
       </div>
 
-      <div className="mt-8 grid grid-cols-2 border-y border-border sm:grid-cols-4">
+      <div className="mt-8 grid grid-cols-2 border-y border-border xl:grid-cols-4">
         <Stat
           i={1}
           label={t.decision.unitCost}
