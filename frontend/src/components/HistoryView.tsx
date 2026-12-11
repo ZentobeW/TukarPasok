@@ -1,6 +1,7 @@
 "use client";
 
 import { useC } from "@/components/console-context";
+import { IconTrendUp } from "@/components/icons";
 import { formatPct, useLang } from "@/lib/i18n";
 import type { RunStatus } from "@/lib/procurementEngine";
 
@@ -52,7 +53,15 @@ export function HistoryView() {
                   </td>
                   <td className="text-[13px]">{statusText(r.status)}</td>
                   <td className="r">
-                    {pct(r.shockedMarginPct)} <span aria-hidden="true">→</span> {pct(r.proposedMarginPct)}
+                    <span className="inline-flex items-center gap-1.5">
+                      <span className="text-error">{pct(r.shockedMarginPct)}</span>
+                      {r.proposedMarginPct !== null ? (
+                        <>
+                          <IconTrendUp size={14} className="text-success" />
+                          <span className="text-success">{pct(r.proposedMarginPct)}</span>
+                        </>
+                      ) : null}
+                    </span>
                   </td>
                   <td className="text-[13px]">
                     {r.submittedBy}

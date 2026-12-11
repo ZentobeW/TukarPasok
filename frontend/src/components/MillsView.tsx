@@ -2,7 +2,7 @@
 
 import { useId } from "react";
 import { useC } from "@/components/console-context";
-import { IconClose, IconPlus } from "@/components/icons";
+import { IconBadge, IconClose, IconPlus } from "@/components/icons";
 import type { CreateSupplierPayload } from "@/lib/apiClient";
 import { formatPct, useLang } from "@/lib/i18n";
 import { formatIdr } from "@/lib/procurementEngine";
@@ -154,11 +154,16 @@ export function MillsView() {
                 return (
                   <tr key={s.supplierCode} className={inPlan ? "bg-accent-bg" : undefined}>
                     <td className="min-w-[200px]">
-                      <span className="font-semibold">{s.supplierName.replace(" (Synthetic)", "")}</span>
-                      <span className="block text-[12px] text-muted">
-                        {s.region}
-                        {s.hasTkdnCert ? ` · ${t.decision.tkdn}` : ""}
+                      <span className="flex items-center gap-1.5 font-semibold">
+                        {s.supplierName.replace(" (Synthetic)", "")}
+                        {s.hasTkdnCert ? (
+                          <span className="text-success" title={t.decision.tkdn}>
+                            <IconBadge size={16} />
+                            <span className="sr-only">{t.decision.tkdn}</span>
+                          </span>
+                        ) : null}
                       </span>
+                      <span className="block text-[12px] text-muted">{s.region}</span>
                       {inPlan ? <span className="mt-1 inline-block text-[12px] font-semibold text-accent-ink">{t.mills.inPlan}</span> : null}
                     </td>
                     <td>

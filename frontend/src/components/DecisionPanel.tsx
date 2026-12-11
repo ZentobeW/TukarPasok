@@ -2,33 +2,66 @@
 
 import { useC } from "@/components/console-context";
 import { ApprovalGate } from "@/components/ApprovalGate";
-import { IconAlert, IconCheck, IconLock, IconShield } from "@/components/icons";
+import {
+  IconAlert,
+  IconBadge,
+  IconCheck,
+  IconClock,
+  IconCoins,
+  IconLock,
+  IconShield,
+  IconSparkles,
+  IconTrendDown,
+  IconTrendUp,
+} from "@/components/icons";
 import { Rolling } from "@/components/Rolling";
 import { fmt, formatPct, useLang } from "@/lib/i18n";
 import { formatIdr, type RunStatus } from "@/lib/procurementEngine";
 
-function StatusBadge({ status }: { status: RunStatus }) {
+function StatusBadge({ status, code }: { status: RunStatus; code: string }) {
   const { t } = useLang();
   const bad = status === "INFEASIBLE" || status === "NO_DOMESTIC_SUBSTITUTE";
   const tone = status === "DISPATCHED" ? "text-success" : status === "WAITING_APPROVAL" ? "text-accent-ink" : bad ? "text-error" : "text-muted";
   const icon =
     status === "DISPATCHED" ? <IconCheck size={16} /> : status === "WAITING_APPROVAL" ? <IconLock size={16} /> : bad ? <IconAlert size={16} /> : <progress className="spinner" aria-hidden="true" />;
   return (
-    <span className={`status ${tone}`}>
+    <span className={`status ${tone}`} title={code}>
       {icon}
       {t.status[status]}
     </span>
   );
 }
 
-function Metric({ label, to, tone = "neutral", note, index }: { label: string; to: string; tone?: "neutral" | "bad" | "good"; note?: string; index: number }) {
+/** Small trend chip: icon plus number, no arrow characters. */
+function Delta({ text, up, good, title }: { text: string; up: boolean; good: boolean; title: string }) {
+  return (
+    <span title={title} className={`num inline-flex items-center gap-1 text-[12px] font-semibold ${good ? "text-success" : "text-error"}`}>
+      {up ? <IconTrendUp size={14} /> : <IconTrendDown size={14} />}
+      {text}
+    </span>
+  );
+}
+
+function Metric({ label, to, tone = "neutral", extra, index }: { label: string; to: string; tone?: "neutral" | "bad" | "good"; extra?: React.ReactNode; index: number }) {
   const color = tone === "bad" ? "text-error" : tone === "good" ? "text-success" : "text-fg";
   return (
-    <div className="enter flex flex-col gap-0.5 bg-surface px-4 py-3 shadow-[0_0_0_1px_var(--border)]" style={{ "--i": index } as React.CSSProperties}>
+    <div className="enter flex flex-col gap-1 bg-surface px-4 py-3 shadow-[0_0_0_1px_var(--border)]" style={{ "--i": index } as React.CSSProperties}>
       <span className="text-[12.5px] text-muted">{label}</span>
-      <Rolling text={to} className={`num text-[22px] font-semibold ${color}`} />
-      {note ? <span className="num text-[12px] text-muted">{note}</span> : null}
+      <span className="flex flex-wrap items-center gap-x-2.5">
+        <Rolling text={to} className={`num text-[22px] font-semibold ${color}`} />
+        {extra}
+      </span>
     </div>
+  );
+}
+
+function Chip({ icon, title, children }: { icon: React.ReactNode; title: string; children: React.ReactNode }) {
+  return (
+    <span className="flex items-center gap-1.5 text-[13px]" title={title}>
+      <span className="text-muted">{icon}</span>
+      {children}
+      <span className="sr-only">{title}</span>
+    </span>
   );
 }
 
@@ -37,6 +70,7 @@ export function DecisionPanel() {
   const { t, locale } = useLang();
   const run = c.activeRun;
   const pct = (v: number) => formatPct(v, locale);
+  const pts = (v: number) => Math.abs(v).toLocaleString(locale, { minimumFractionDigits: 1, maximumFractionDigits: 1 });
 
   const headline = !run
     ? t.decision.title
@@ -46,7 +80,6 @@ export function DecisionPanel() {
         ? t.decision.headInfeasible
         : run.plan.feasible
           ? fmt(run.plan.allocations.length === 1 ? t.decision.headPlanOne : t.decision.headPlan, {
-              from: pct(run.shock.shockedMarginPct),
               to: pct(run.plan.proposedMarginPct),
               n: run.plan.allocations.length,
             })
@@ -61,9 +94,8 @@ export function DecisionPanel() {
           {headline}
         </h2>
         {run ? (
-          <div className="ml-auto flex items-center gap-3">
-            <StatusBadge status={run.status} />
-            <span className="num text-[12px] text-muted">{run.runCode}</span>
+          <div className="ml-auto">
+            <StatusBadge status={run.status} code={run.runCode} />
           </div>
         ) : null}
       </div>
@@ -79,19 +111,24 @@ export function DecisionPanel() {
         <p className="px-4 py-12 text-muted">{t.decision.emptyBody}</p>
       ) : (
         <div className="flex flex-col gap-5 p-4">
-          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[13px]">
-            <span className="num font-semibold">
-              +{run.signal.supplierPriceHikePct}% <span className="font-sans font-normal text-muted">{t.decision.priceUp}</span>
-            </span>
+          <div className="flex flex-wrap items-center gap-x-5 gap-y-2">
+            <Chip icon={<IconTrendUp size={16} />} title={t.decision.priceRise}>
+              <span className="num font-semibold">+{run.signal.supplierPriceHikePct}%</span>
+            </Chip>
             {run.signal.importDelayDays > 0 ? (
-              <span className="text-muted">· {fmt(t.decision.late, { n: run.signal.importDelayDays })}</span>
+              <Chip icon={<IconClock size={16} />} title={t.decision.delayTip}>
+                <span className="num font-semibold">{run.signal.importDelayDays}</span> {t.decision.days}
+              </Chip>
             ) : null}
-            <span className="num text-muted">· {formatIdr(run.signal.fxRateIdr)}/USD</span>
+            <Chip icon={<IconCoins size={16} />} title={t.decision.fxUsed}>
+              <span className="num font-semibold">{formatIdr(run.signal.fxRateIdr)}</span>
+            </Chip>
             {run.engineLabel ? (
               <span
-                className={`ml-auto rounded-[6px] px-2 py-0.5 text-[12px] font-semibold ${live ? "bg-success-bg text-success" : "bg-warning-bg text-warning-ink"}`}
-                title={`${t.decision.readBy}: ${run.engineLabel}`}
+                className={`ml-auto flex items-center gap-1 rounded-[6px] px-2 py-0.5 text-[12px] font-semibold ${live ? "bg-success-bg text-success" : "bg-warning-bg text-warning-ink"}`}
+                title={`${live ? t.decision.aiRead : t.decision.noAiRead}: ${run.engineLabel}`}
               >
+                <IconSparkles size={14} />
                 {live ? t.decision.engineAi : t.decision.engineNoAi}
               </span>
             ) : null}
@@ -110,9 +147,31 @@ export function DecisionPanel() {
               label={t.decision.margin}
               to={pct(run.shock.shockedMarginPct)}
               tone={run.shock.breachesFloor ? "bad" : "neutral"}
-              note={`${pct(run.shock.baselineMarginPct)} → · ${t.decision.floor} ${pct(c.effectiveMarginFloor)}`}
+              extra={
+                <>
+                  <Delta text={pts(run.shock.shockedMarginPct - run.shock.baselineMarginPct)} up={false} good={false} title={`${pct(run.shock.baselineMarginPct)} ${t.decision.vsBefore}`} />
+                  {run.shock.breachesFloor ? (
+                    <span className="text-error" title={fmt(t.decision.belowFloorTip, { floor: pct(c.effectiveMarginFloor) })}>
+                      <IconAlert size={16} />
+                      <span className="sr-only">{fmt(t.decision.belowFloorTip, { floor: pct(c.effectiveMarginFloor) })}</span>
+                    </span>
+                  ) : null}
+                </>
+              }
             />
-            <Metric index={1} label={t.decision.unitCost} to={formatIdr(run.shock.shockedCogsPerUnitIdr)} note={`${formatIdr(run.shock.baselineCogsPerUnitIdr)} →`} />
+            <Metric
+              index={1}
+              label={t.decision.unitCost}
+              to={formatIdr(run.shock.shockedCogsPerUnitIdr)}
+              extra={
+                <Delta
+                  text={pct((run.shock.shockedCogsPerUnitIdr / run.shock.baselineCogsPerUnitIdr - 1) * 100)}
+                  up
+                  good={false}
+                  title={`${formatIdr(run.shock.baselineCogsPerUnitIdr)} ${t.decision.vsBefore}`}
+                />
+              }
+            />
             <Metric
               index={2}
               label={t.decision.batchExtra}
@@ -125,25 +184,23 @@ export function DecisionPanel() {
                 label={t.decision.afterPlan}
                 to={pct(run.plan.proposedMarginPct)}
                 tone="good"
-                note={`+${run.plan.marginRecoveredPts.toLocaleString(locale, { maximumFractionDigits: 1, minimumFractionDigits: 1 })} ${t.decision.recovered}`}
+                extra={<Delta text={pts(run.plan.marginRecoveredPts)} up good title={t.decision.recovered} />}
               />
             ) : null}
           </div>
 
           {run.shock.fxSensitivityBand.length > 0 ? (
-            <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-              <span className="text-[12.5px] text-muted">{t.decision.fxBand}</span>
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+              <span className="flex items-center gap-1.5 text-[12.5px] text-muted" title={t.decision.fxBand}>
+                <IconCoins size={16} />
+                {t.decision.fxShort}
+              </span>
               <ul className="flex divide-x divide-border overflow-hidden rounded-[6px] border border-border text-[13px]">
                 {run.shock.fxSensitivityBand.map((pt) => (
-                  <li key={pt.label} className={`px-3 py-1.5 ${pt.breachesFloor ? "bg-error-bg" : ""}`} title={pt.label}>
-                    <span className="num text-muted">{Math.round(pt.fxRateIdr).toLocaleString(locale)}</span>{" "}
+                  <li key={pt.label} className={`flex items-center gap-2 px-3 py-1.5 ${pt.breachesFloor ? "bg-error-bg" : ""}`} title={pt.label}>
+                    <span className="num text-muted">{Math.round(pt.fxRateIdr).toLocaleString(locale)}</span>
                     <span className={`num font-semibold ${pt.breachesFloor ? "text-error" : ""}`}>{pct(pt.importMarginPct)}</span>
-                    {pt.breachesFloor ? (
-                      <>
-                        <IconAlert size={14} className="ml-1 inline align-[-2px] text-error" />
-                        <span className="sr-only">{t.decision.belowFloor}</span>
-                      </>
-                    ) : null}
+                    {pt.breachesFloor ? <span className="sr-only">{t.decision.belowFloor}</span> : null}
                   </li>
                 ))}
               </ul>
@@ -151,8 +208,10 @@ export function DecisionPanel() {
           ) : null}
 
           {run.shock.nominatedExcludedItems.length > 0 ? (
-            <p className="text-[13px]">
-              <span className="text-muted">{t.decision.keptShort}</span> {run.shock.nominatedExcludedItems.map((i) => i.materialName).join(", ")}
+            <p className="flex items-center gap-1.5 text-[13px]" title={t.decision.keptTip}>
+              <IconLock size={16} className="shrink-0 text-muted" />
+              <span className="sr-only">{t.decision.keptTip}:</span>
+              {run.shock.nominatedExcludedItems.map((i) => i.materialName).join(", ")}
             </p>
           ) : null}
 
@@ -178,11 +237,8 @@ export function DecisionPanel() {
           {run.errorMessage ? <p className="text-[13.5px] text-error">{run.errorMessage}</p> : null}
           {plan.smallestRelaxation ? (
             <div className="flex flex-wrap items-center justify-between gap-3 rounded-[6px] bg-surface-2 px-3 py-3">
-              <p className="text-[13.5px]">
-                <span className="text-muted">{t.decision.closest}:</span> <span className="num">{plan.smallestRelaxation.currentLabel}</span>{" "}
-                <span aria-hidden="true">→</span> <span className="num font-semibold">{plan.smallestRelaxation.suggestedLabel}</span>
-              </p>
-              <button type="button" className="btn btn-tertiary btn-sm" onClick={() => c.handleApplySmallestRelaxation(plan.smallestRelaxation!)}>
+              <p className="text-[13.5px] text-muted">{t.decision.closest}</p>
+              <button type="button" className="btn btn-tertiary btn-sm" onClick={() => c.handleApplySmallestRelaxation(plan.smallestRelaxation!)} title={plan.smallestRelaxation.rationale}>
                 {fmt(t.decision.applyChange, { label: plan.smallestRelaxation.suggestedLabel })}
               </button>
             </div>
@@ -225,13 +281,17 @@ export function DecisionPanel() {
             <tbody>
               {plan.allocations.map((a, i) => (
                 <tr key={a.supplierCode} className="enter" style={{ "--i": i + 4 } as React.CSSProperties}>
-                  <td className="min-w-[150px]">
-                    <span className="font-semibold">{a.supplierName.replace(" (Synthetic)", "")}</span>
-                    <span className="block text-[12px] text-muted">
-                      {a.region}
-                      {a.hasTkdnCert ? " · TKDN" : ""} · {t.decision.colSpec} {a.specDeltaPct >= 0 ? "+" : ""}
-                      {formatPct(a.specDeltaPct, locale)}
+                  <td className="min-w-[150px]" title={`${a.region}. ${t.decision.colSpec} ${a.specDeltaPct >= 0 ? "+" : ""}${formatPct(a.specDeltaPct, locale)}`}>
+                    <span className="flex items-center gap-1.5 font-semibold">
+                      {a.supplierName.replace(" (Synthetic)", "")}
+                      {a.hasTkdnCert ? (
+                        <span className="text-success" title={t.decision.tkdn}>
+                          <IconBadge size={16} />
+                          <span className="sr-only">{t.decision.tkdn}</span>
+                        </span>
+                      ) : null}
                     </span>
+                    <span className="block text-[12px] text-muted">{a.region.split(",")[0]}</span>
                   </td>
                   <td className="r">
                     {a.allocatedQty.toLocaleString(locale)} {a.unitOfMeasure}

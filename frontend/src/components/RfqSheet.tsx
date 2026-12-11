@@ -22,9 +22,8 @@ function SheetBody() {
         <div>
           <p className="eyebrow">{t.sheet.factory}</p>
           <p className="mt-1 font-semibold">{bom.factoryName.replace(" (Synthetic)", "")}</p>
-          <p className="text-muted">
-            {bom.productName} · {bom.factoryRegion}
-          </p>
+          <p className="text-muted">{bom.productName}</p>
+          <p className="text-muted">{bom.factoryRegion}</p>
         </div>
         <div>
           <p className="eyebrow">{t.sheet.approved}</p>
@@ -174,7 +173,7 @@ export function RfqSheet() {
       {d ? (
         <div className="print-sheet" aria-hidden="true">
           <h1 className="mb-1 text-[22px]">
-            TukarPasok · {t.sheet.title} {d.rfqCode}
+            {t.sheet.title} {d.rfqCode}
           </h1>
           <div className="mt-4">
             <SheetBody />

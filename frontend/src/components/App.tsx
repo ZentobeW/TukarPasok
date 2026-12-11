@@ -21,7 +21,7 @@ function Shell() {
           {c.dockView === "suppliers" ? <MillsView /> : c.dockView === "history" ? <HistoryView /> : <Workspace />}
         </main>
         <footer className="mx-auto w-full max-w-[1600px] px-4 pb-6 pt-2 text-[12px] text-muted sm:px-6">
-          TukarPasok · Tech League 2026, GDGoC IPB University · {t.header.synthetic}
+          {t.header.synthetic}
         </footer>
       </div>
       <RfqSheet />

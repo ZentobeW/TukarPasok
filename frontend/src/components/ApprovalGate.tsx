@@ -2,14 +2,10 @@
 
 import { useId } from "react";
 import { useC } from "@/components/console-context";
-import { IconCheck, IconFile, IconLock, IconSend, IconUnlock } from "@/components/icons";
+import { IconCheck, IconEdit, IconFile, IconLock, IconMessage, IconSend } from "@/components/icons";
 import { fmt, useLang } from "@/lib/i18n";
 
-/**
- * The human-in-the-loop gate, drawn as an industrial lockout tag (DESIGN.md
- * signature move). Orange and locked while waiting; swings and turns graphite
- * once a manager releases it.
- */
+/** The human-in-the-loop gate: nothing is sent until a manager approves. */
 export function ApprovalGate() {
   const c = useC();
   const { t, locale } = useLang();
@@ -20,11 +16,15 @@ export function ApprovalGate() {
 
   return (
     <div className="gate enter" data-released={released}>
-      <div className="lockout" data-released={released}>
-        {released ? <IconUnlock size={18} /> : <IconLock size={18} />}
-        <span className="lockout-label">{released ? t.gate.releasedTag : t.gate.lockedTag}</span>
+      <div className="flex min-w-0 flex-1 gap-3 p-4">
+        <span
+          aria-hidden="true"
+          className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-full ${released ? "bg-success-bg text-success" : "bg-accent-bg text-accent-ink"}`}
+        >
+          {released ? <IconCheck size={20} /> : <IconLock size={18} />}
+        </span>
+        <div className="flex min-w-0 flex-1 flex-col gap-3">{released && run.dispatch ? renderReleased() : renderLocked()}</div>
       </div>
-      <div className="flex min-w-0 flex-1 flex-col gap-3 p-4">{released && run.dispatch ? renderReleased() : renderLocked()}</div>
     </div>
   );
 
@@ -35,11 +35,17 @@ export function ApprovalGate() {
 
     return (
       <>
-        <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
+        <div className="flex min-h-9 flex-wrap items-center justify-between gap-x-4 gap-y-1">
           <p className="text-[16px] font-bold" style={{ fontStretch: "112%" }}>
-            {t.gate.lockedShort}
+            {t.gate.waiting}
           </p>
-          <p className="text-[12.5px] text-muted">{fmt(t.gate.byShort, { name: personaName(run.submittedByRole) })}</p>
+          <span
+            className="flex h-6 w-6 items-center justify-center rounded-full bg-surface-2 text-[11.5px] font-bold shadow-[inset_0_0_0_1px_var(--control)]"
+            title={fmt(t.gate.byShort, { name: personaName(run.submittedByRole) })}
+          >
+            <span aria-hidden="true">{run.submittedByRole === "APPROVER" ? "B" : "R"}</span>
+            <span className="sr-only">{fmt(t.gate.byShort, { name: personaName(run.submittedByRole) })}</span>
+          </span>
         </div>
 
         {!isManager ? (
@@ -63,6 +69,7 @@ export function ApprovalGate() {
                 <span>{t.gate.approve}</span>
               </button>
               <button type="button" className="btn btn-tertiary" aria-expanded={c.showEditBox} onClick={c.handleOpenEditSplit} disabled={busy}>
+                <IconEdit size={16} />
                 {t.gate.adjust}
               </button>
               <button
@@ -75,6 +82,7 @@ export function ApprovalGate() {
                 }}
                 disabled={busy}
               >
+                <IconMessage size={16} />
                 {t.gate.requestChanges}
               </button>
             </div>
@@ -176,15 +184,17 @@ export function ApprovalGate() {
 
     return (
       <>
-        <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
-          <p className={`status text-[15px] ${stage.tone}`}>
-            <IconCheck size={18} />
+        <div className="flex min-h-9 flex-wrap items-center justify-between gap-x-4 gap-y-1">
+          <p className={`text-[16px] font-bold ${stage.tone}`} style={{ fontStretch: "112%" }} title={d.rfqCode}>
             {stage.text}
-            <span className="num font-normal text-muted">{d.rfqCode}</span>
           </p>
-          <p className="text-[12.5px] text-muted">
-            {d.approvedBy.replace(" (Synthetic)", "")} · <span className="num">{d.approvedAt}</span>
-          </p>
+          <span
+            className="flex h-6 w-6 items-center justify-center rounded-full bg-brand text-[11.5px] font-bold text-on-brand"
+            title={`${d.approvedBy.replace(" (Synthetic)", "")}, ${d.approvedAt}`}
+          >
+            <span aria-hidden="true">{d.approvedBy.trim().charAt(0).toUpperCase() || "B"}</span>
+            <span className="sr-only">{`${t.gate.approvedBy} ${d.approvedBy.replace(" (Synthetic)", "")}, ${d.approvedAt}`}</span>
+          </span>
         </div>
 
         {d.vendorReplySummary ? (

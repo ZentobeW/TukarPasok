@@ -61,14 +61,17 @@ export function TracePanel({ open, onToggle }: { open: boolean; onToggle: () => 
                     <span className="text-[13.5px] font-semibold group-open:text-accent-ink">{t.trace.stepTitle[step.stepType]}</span>
                     {step.timestamp && step.timestamp !== "live" ? <span className="num shrink-0 text-[11.5px] text-muted">{step.timestamp}</span> : null}
                   </span>
-                  <span className="mt-0.5 line-clamp-2 text-[13px] leading-snug text-muted group-open:line-clamp-none">{step.summary}</span>
                 </summary>
+                <p className="mt-1 text-[13px] leading-snug text-muted">{step.summary}</p>
                 <dl className="mt-2 grid gap-1 border-l-2 border-border pl-2.5 text-[12px]">
                   {step.toolName ? (
                     <div>
                       <dt className="sr-only">Tool</dt>
-                      <dd className="num text-muted">
-                        {step.toolName} · {step.latencyMs} {t.trace.ms}
+                      <dd className="num flex flex-wrap gap-x-3 text-muted">
+                        <span>{step.toolName}</span>
+                        <span>
+                          {step.latencyMs} {t.trace.ms}
+                        </span>
                       </dd>
                     </div>
                   ) : null}

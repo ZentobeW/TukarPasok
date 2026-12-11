@@ -345,56 +345,6 @@ html[data-theme="dark"] {
     border-bottom: 0;
   }
 
-  /* Signature: the lockout tag strip of the approval gate. */
-  .lockout {
-    position: relative;
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    justify-content: center;
-    gap: 10px;
-    width: 64px;
-    flex: none;
-    padding: 28px 0 16px;
-    background: var(--accent);
-    color: var(--on-accent);
-    clip-path: polygon(14px 0, 100% 0, 100% 100%, 14px 100%, 0 calc(100% - 14px), 0 14px);
-  }
-
-  .lockout::before {
-    content: "";
-    position: absolute;
-    top: 10px;
-    left: 50%;
-    width: 12px;
-    height: 12px;
-    margin-left: -6px;
-    border-radius: 50%;
-    background: var(--surface);
-    box-shadow: inset 0 0 0 2px var(--on-accent);
-  }
-
-  .lockout[data-released="true"] {
-    background: var(--brand);
-    color: var(--on-brand);
-    transform-origin: 50% 16px;
-    animation: tag-release 560ms var(--ease-in-out);
-  }
-
-  .lockout[data-released="true"]::before {
-    box-shadow: inset 0 0 0 2px var(--on-brand);
-  }
-
-  .lockout-label {
-    writing-mode: vertical-rl;
-    rotate: 180deg;
-    font-size: 12px;
-    font-weight: 700;
-    font-stretch: 118%;
-    letter-spacing: 0.12em;
-    text-transform: uppercase;
-  }
-
   .gate {
     display: flex;
     border: 1px solid var(--accent-edge);
@@ -494,22 +444,6 @@ html[data-theme="dark"] {
   }
 }
 
-/* The tag swings from its hole when a manager releases it. */
-@keyframes tag-release {
-  0% {
-    rotate: 0deg;
-  }
-  30% {
-    rotate: -9deg;
-  }
-  60% {
-    rotate: 4deg;
-  }
-  100% {
-    rotate: 0deg;
-  }
-}
-
 /* Hover only for mouse and trackpad, never sticky on touch. */
 @media (hover: hover) and (pointer: fine) {
   .btn-primary:hover:not(:disabled) {
@@ -569,6 +503,44 @@ html[data-theme="dark"] {
 
   progress.spinner {
     animation: spin 6s linear infinite !important;
+  }
+}
+
+/* Settings dropdown: native popover (light dismiss, Esc, top layer). */
+.menu {
+  min-width: 270px;
+  padding: 12px;
+  border: 1px solid var(--control);
+  border-radius: var(--radius);
+  background: var(--surface);
+  color: var(--fg);
+  transform-origin: top right;
+}
+
+.menu:popover-open {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  transition:
+    opacity var(--dur-fast) var(--ease-out),
+    scale var(--dur-fast) var(--ease-out);
+}
+
+@starting-style {
+  .menu:popover-open {
+    opacity: 0;
+    scale: 0.95;
+  }
+}
+
+/* Tether under the gear button where anchor positioning exists; otherwise
+   keep the default centered popover. */
+@supports (position-area: block-end) {
+  .menu {
+    inset: auto;
+    margin: 6px 0 0;
+    position-area: block-end span-inline-start;
+    position-try-fallbacks: flip-block, flip-inline;
   }
 }
 

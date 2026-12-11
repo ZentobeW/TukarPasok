@@ -208,3 +208,120 @@ export function FlagGb({ size = 18 }: { size?: number }) {
     </svg>
   );
 }
+
+export const IconCloudCheck = (p: IconProps) => (
+  <Icon {...p}>
+    <path d="M7 18.5a4.5 4.5 0 0 1-.6-8.96A6 6 0 0 1 18 9.5a4.5 4.5 0 0 1-.5 9Z" />
+    <path d="m9.5 13.5 2 2 3.5-3.5" />
+  </Icon>
+);
+
+export const IconCloudOff = (p: IconProps) => (
+  <Icon {...p}>
+    <path d="M7 18.5a4.5 4.5 0 0 1-.6-8.96 6 6 0 0 1 1.3-2.7M10.5 4.6A6 6 0 0 1 18 9.5a4.5 4.5 0 0 1 2.4 7.6" />
+    <path d="M3 3l18 18" />
+  </Icon>
+);
+
+export const IconTrendUp = (p: IconProps) => (
+  <Icon {...p}>
+    <path d="m3 17 6-6 4 4 8-8" />
+    <path d="M15 7h6v6" />
+  </Icon>
+);
+
+export const IconTrendDown = (p: IconProps) => (
+  <Icon {...p}>
+    <path d="m3 7 6 6 4-4 8 8" />
+    <path d="M15 17h6v-6" />
+  </Icon>
+);
+
+export const IconClock = (p: IconProps) => (
+  <Icon {...p}>
+    <circle cx="12" cy="12" r="8.5" />
+    <path d="M12 7.5V12l3 2" />
+  </Icon>
+);
+
+export const IconCoins = (p: IconProps) => (
+  <Icon {...p}>
+    <ellipse cx="9" cy="7" rx="5.5" ry="2.5" />
+    <path d="M3.5 7v5c0 1.4 2.5 2.5 5.5 2.5" />
+    <path d="M3.5 12v5c0 1.4 2.5 2.5 5.5 2.5" />
+    <ellipse cx="15" cy="14" rx="5.5" ry="2.5" />
+    <path d="M9.5 14v4.5c0 1.4 2.5 2.5 5.5 2.5s5.5-1.1 5.5-2.5V14" />
+  </Icon>
+);
+
+export const IconSparkles = (p: IconProps) => (
+  <Icon {...p}>
+    <path d="M12 3.5 13.6 8a2 2 0 0 0 1.2 1.2l4.4 1.6-4.4 1.6a2 2 0 0 0-1.2 1.2L12 18l-1.6-4.4a2 2 0 0 0-1.2-1.2L4.8 10.8l4.4-1.6A2 2 0 0 0 10.4 8Z" />
+    <path d="M19 3v3M17.5 4.5h3" />
+  </Icon>
+);
+
+export const IconBadge = (p: IconProps) => (
+  <Icon {...p}>
+    <path d="m12 3 2.2 1.6 2.7-.1.8 2.6 2.2 1.6-.9 2.5.9 2.6-2.2 1.6-.8 2.6-2.7-.1L12 21l-2.2-1.6-2.7.1-.8-2.6-2.2-1.6.9-2.6-.9-2.5 2.2-1.6.8-2.6 2.7.1Z" />
+    <path d="m9.5 12 1.8 1.8 3.2-3.4" />
+  </Icon>
+);
+
+export const IconTruck = (p: IconProps) => (
+  <Icon {...p}>
+    <path d="M3 6.5h10.5v9H3Z" />
+    <path d="M13.5 9.5h4l3 3.5v2.5h-7" />
+    <circle cx="7" cy="17.5" r="1.75" />
+    <circle cx="17" cy="17.5" r="1.75" />
+  </Icon>
+);
+
+export const IconSettings = (p: IconProps) => (
+  <Icon {...p}>
+    <path d="M4 7h9M17 7h3M4 17h3M11 17h9" />
+    <circle cx="15" cy="7" r="2" />
+    <circle cx="9" cy="17" r="2" />
+  </Icon>
+);
+
+export const IconSwap = (p: IconProps) => (
+  <Icon {...p}>
+    <path d="M7 4 4 7l3 3" />
+    <path d="M4 7h12" />
+    <path d="m17 14 3 3-3 3" />
+    <path d="M20 17H8" />
+  </Icon>
+);
+
+export const IconPackage = (p: IconProps) => (
+  <Icon {...p}>
+    <path d="m12 3 8 4.5v9L12 21l-8-4.5v-9Z" />
+    <path d="m4 7.5 8 4.5 8-4.5M12 12v9" />
+  </Icon>
+);
+
+export const IconChevronDown = (p: IconProps) => (
+  <Icon {...p}>
+    <path d="m6 9 6 6 6-6" />
+  </Icon>
+);
+
+export const IconZap = (p: IconProps) => (
+  <Icon {...p}>
+    <path d="M13 2.5 4.5 13.5H11l-1 8 8.5-11H12Z" />
+  </Icon>
+);
+
+export const IconMessage = (p: IconProps) => (
+  <Icon {...p}>
+    <path d="M20 12a8 8 0 0 1-11.6 7.1L4 20l.9-4.2A8 8 0 1 1 20 12Z" />
+  </Icon>
+);
+
+export const IconEdit = (p: IconProps) => (
+  <Icon {...p}>
+    <path d="M4 20h4L19 9l-4-4L4 16Z" />
+    <path d="m13.5 6.5 4 4" />
+  </Icon>
+);
