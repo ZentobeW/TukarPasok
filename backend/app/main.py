@@ -2,6 +2,7 @@
 
 import asyncio
 from contextlib import asynccontextmanager
+import os
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
@@ -16,7 +17,9 @@ from app.services.telegram_sync import telegram_polling_loop
 async def lifespan(_app: FastAPI):
     stop_event = asyncio.Event()
     poller_task: asyncio.Task[None] | None = None
-    if settings.telegram_bot_token.strip():
+    # Skip background polling on Vercel serverless (ephemeral containers);
+    # production Vercel uses POST /api/webhooks/telegram + on-demand status sync.
+    if settings.telegram_bot_token.strip() and not os.environ.get("VERCEL"):
         poller_task = asyncio.create_task(telegram_polling_loop(stop_event))
     try:
         yield
