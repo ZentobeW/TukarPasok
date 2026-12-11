@@ -1,7 +1,7 @@
 "use client";
 
 import { useId } from "react";
-import { FileTextIcon, LightningIcon, PaperclipIcon, SlidersHorizontalIcon, WarningIcon, XIcon } from "@phosphor-icons/react";
+import { ArrowsClockwiseIcon, FileTextIcon, LightningIcon, PaperclipIcon, SlidersHorizontalIcon, WarningIcon, XIcon } from "@phosphor-icons/react";
 import { useC } from "@/components/console-context";
 import { useLang } from "@/lib/i18n";
 
@@ -108,10 +108,39 @@ export function NoticePanel() {
             </div>
             <div className="grid w-[300px] grid-cols-1 gap-3">
               <div>
-                <label htmlFor={ids.fx} className="label">
-                  {t.notice.fxRate}
-                </label>
-                <input id={ids.fx} className="field num" inputMode="numeric" value={c.fxInput} onChange={(e) => c.setFxInput(e.target.value)} />
+                <div className="mb-1 flex items-center justify-between gap-2">
+                  <label htmlFor={ids.fx} className="label !mb-0">
+                    {t.notice.fxRate}
+                  </label>
+                  <button
+                    type="button"
+                    className="btn btn-ghost btn-sm !h-6 !px-1.5 text-[11.5px]"
+                    onClick={c.handleRefreshLiveFx}
+                    disabled={c.isFetchingFx}
+                  >
+                    {c.isFetchingFx ? (
+                      <progress className="spinner !size-3" aria-label={t.common.loading} />
+                    ) : (
+                      <ArrowsClockwiseIcon size={12} />
+                    )}
+                    <span>{t.header.fxSource.live}</span>
+                  </button>
+                </div>
+                <input
+                  id={ids.fx}
+                  className="field num"
+                  inputMode="numeric"
+                  value={c.fxInput}
+                  onChange={(e) => {
+                    c.setFxInput(e.target.value);
+                    c.setFxSourceLabel("saved");
+                  }}
+                />
+                <p className="mt-1 text-[11.5px] text-muted">
+                  {c.fxSourceLabel === "live" && c.fxProviderName
+                    ? `${t.header.fxSource.live} · ${c.fxProviderName}`
+                    : t.header.fxSource[c.fxSourceLabel]}
+                </p>
               </div>
               <div>
                 <label htmlFor={ids.alert} className="label">

@@ -10,7 +10,7 @@ import time
 import uuid
 from typing import Any
 
-from fastapi import APIRouter, File, HTTPException, Query, Response, UploadFile
+from fastapi import APIRouter, BackgroundTasks, File, HTTPException, Query, Response, UploadFile
 import psycopg
 
 from app.agent.orchestrator import (
@@ -287,22 +287,34 @@ async def health_check() -> dict[str, Any]:
     }
 
 
+def _persist_fx_snapshot_safe(rate: Decimal, threshold: Decimal, source: str) -> None:
+    try:
+        insert_fx_snapshot(
+            rate_idr=rate,
+            breach_threshold_idr=threshold,
+            source=source,
+        )
+    except Exception:
+        pass
+
+
 @router.get("/fx/live")
 def get_live_fx(
+    response: Response,
+    background_tasks: BackgroundTasks,
     breach_threshold_idr: Decimal | None = Query(default=None, gt=0),
 ) -> dict[str, Any]:
+    response.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, max-age=0"
     live_data = fetch_live_usd_idr_sync()
     threshold = breach_threshold_idr or settings.fx_breach_threshold_usd_idr
     rate = Decimal(str(live_data["rate_idr"]))
     if live_data["live"]:
-        try:
-            insert_fx_snapshot(
-                rate_idr=rate,
-                breach_threshold_idr=threshold,
-                source=live_data["source"],
-            )
-        except Exception:
-            pass
+        background_tasks.add_task(
+            _persist_fx_snapshot_safe,
+            rate,
+            threshold,
+            str(live_data["source"]),
+        )
     return {
         "pair": "USD_IDR",
         "rate_idr": float(rate),
@@ -311,6 +323,7 @@ def get_live_fx(
         "source": live_data["source"],
         "live": bool(live_data["live"]),
         "captured_at": live_data["captured_at"],
+        "provider_updated_at": live_data.get("provider_updated_at"),
     }
 
 

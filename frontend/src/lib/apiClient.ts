@@ -357,6 +357,8 @@ export interface LiveFxResponse {
   breached: boolean;
   source: string;
   live: boolean;
+  capturedAt?: string | null;
+  providerUpdatedAt?: string | null;
 }
 
 export async function fetchLiveFxRate(
@@ -368,7 +370,8 @@ export async function fetchLiveFxRate(
         ? `?breach_threshold_idr=${encodeURIComponent(String(breachThresholdOverride))}`
         : "";
     const controller = new AbortController();
-    const timer = window.setTimeout(() => controller.abort(), 5000);
+    // Hosted serverless backends can need a few seconds on cold start.
+    const timer = window.setTimeout(() => controller.abort(), 10000);
     const res = await fetch(`${API_BASE_URL}/api/fx/live${query}`, {
       signal: controller.signal,
       cache: "no-store",
@@ -376,42 +379,82 @@ export async function fetchLiveFxRate(
     window.clearTimeout(timer);
     if (res.ok) {
       const d = await res.json();
-      return {
-        rateIdr: Math.round(n(d.rate_idr)),
-        breachThresholdIdr: Math.round(n(d.breach_threshold_idr)),
-        breached: Boolean(d.breached),
-        source: String(d.source || "LIVE_USD_IDR_FEED"),
-        live: Boolean(d.live),
-      };
-    }
-  } catch {
-    // Fall through to direct public FX endpoint if local FastAPI is offline
-  }
-
-  try {
-    const controller = new AbortController();
-    const timer = window.setTimeout(() => controller.abort(), 4500);
-    const res = await fetch("https://open.er-api.com/v6/latest/USD", {
-      signal: controller.signal,
-      cache: "no-store",
-    });
-    window.clearTimeout(timer);
-    if (res.ok) {
-      const d = await res.json();
-      const rate = Math.round(Number(d?.rates?.IDR));
-      if (Number.isFinite(rate) && rate >= 10000 && rate <= 35000) {
-        const threshold = breachThresholdOverride || 18350;
+      const rate = Math.round(n(d.rate_idr));
+      if (rate >= 10000 && rate <= 35000) {
         return {
           rateIdr: rate,
-          breachThresholdIdr: threshold,
-          breached: rate >= threshold,
-          source: "OPEN_ER_API_LIVE",
-          live: true,
+          breachThresholdIdr: Math.round(n(d.breach_threshold_idr)),
+          breached: Boolean(d.breached),
+          source: String(d.source || "LIVE_USD_IDR_FEED"),
+          live: Boolean(d.live),
+          capturedAt: d.captured_at ? String(d.captured_at) : null,
+          providerUpdatedAt: d.provider_updated_at ? String(d.provider_updated_at) : null,
         };
       }
     }
   } catch {
-    // Offline fallback handled by caller
+    // Fall through to direct public FX endpoints if FastAPI is offline
+  }
+
+  const directProviders: Array<{
+    url: string;
+    source: string;
+    extract: (d: Record<string, unknown>) => { rate: number; updatedAt: string | null };
+  }> = [
+    {
+      url: "https://open.er-api.com/v6/latest/USD",
+      source: "OPEN_ER_API_LIVE",
+      extract: (d) => {
+        const rates = d.rates as Record<string, unknown> | undefined;
+        const unix = Number(d.time_last_update_unix);
+        return {
+          rate: Math.round(Number(rates?.IDR)),
+          updatedAt: Number.isFinite(unix) && unix > 0 ? new Date(unix * 1000).toISOString() : null,
+        };
+      },
+    },
+    {
+      url: "https://api.frankfurter.app/latest?from=USD&to=IDR",
+      source: "FRANKFURTER_ECB_LIVE",
+      extract: (d) => {
+        const rates = d.rates as Record<string, unknown> | undefined;
+        const dateStr = typeof d.date === "string" ? d.date : null;
+        return {
+          rate: Math.round(Number(rates?.IDR)),
+          updatedAt: dateStr ? `${dateStr}T00:00:00Z` : null,
+        };
+      },
+    },
+  ];
+
+  for (const provider of directProviders) {
+    try {
+      const controller = new AbortController();
+      const timer = window.setTimeout(() => controller.abort(), 6000);
+      const res = await fetch(provider.url, {
+        signal: controller.signal,
+        cache: "no-store",
+      });
+      window.clearTimeout(timer);
+      if (res.ok) {
+        const d = (await res.json()) as Record<string, unknown>;
+        const { rate, updatedAt } = provider.extract(d);
+        if (Number.isFinite(rate) && rate >= 10000 && rate <= 35000) {
+          const threshold = breachThresholdOverride || 18350;
+          return {
+            rateIdr: rate,
+            breachThresholdIdr: threshold,
+            breached: rate >= threshold,
+            source: provider.source,
+            live: true,
+            capturedAt: new Date().toISOString(),
+            providerUpdatedAt: updatedAt,
+          };
+        }
+      }
+    } catch {
+      // Try next public provider
+    }
   }
   return null;
 }

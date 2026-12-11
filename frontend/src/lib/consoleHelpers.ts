@@ -195,10 +195,14 @@ export function buildHumanBreakdown(step: TraceStep): Array<{ label: string; val
   return rows;
 }
 
-export function buildInitialGarmentRun(): ProcurementRunState {
+export function buildInitialGarmentRun(fxRateOverrideIdr?: number): ProcurementRunState {
   const bom = SYNTHETIC_BOMS[0];
   const rawSignalText = bom.defaultShockNotice;
-  const signal = parseUnstructuredSignal(rawSignalText, FX_BENCHMARK.rateIdr);
+  const resolvedFx =
+    typeof fxRateOverrideIdr === "number" && Number.isFinite(fxRateOverrideIdr) && fxRateOverrideIdr >= 10000
+      ? fxRateOverrideIdr
+      : FX_BENCHMARK.rateIdr;
+  const signal = parseUnstructuredSignal(rawSignalText, resolvedFx);
   const shock = computeBomMarginShock(bom, signal.fxRateIdr, signal.supplierPriceHikePct);
   const plan = solveSplitAllocation(bom, shock, SYNTHETIC_SUPPLIERS, []);
   const runCode = "RUN-TP-2601";

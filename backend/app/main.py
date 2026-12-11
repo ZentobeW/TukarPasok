@@ -48,6 +48,7 @@ origins = [o.strip() for o in settings.backend_cors_origins.split(",") if o.stri
 app.add_middleware(
     CORSMiddleware,
     allow_origins=origins,
+    allow_origin_regex=r"^https://tukarpasok-web[a-z0-9-]*\.vercel\.app$",
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],

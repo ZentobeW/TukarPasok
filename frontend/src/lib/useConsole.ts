@@ -71,6 +71,8 @@ export function useConsole() {
     String(FX_BENCHMARK.breachThresholdIdr)
   );
   const [fxSourceLabel, setFxSourceLabel] = useState<"saved" | "live" | "upload">("saved");
+  const [fxProviderName, setFxProviderName] = useState<string | null>(null);
+  const [fxUpdatedAt, setFxUpdatedAt] = useState<string | null>(null);
   const [isFetchingFx, setIsFetchingFx] = useState<boolean>(false);
   const [activePhaseText, setActivePhaseText] = useState<string | null>(null);
   const [announcement, setAnnouncement] = useState<string>("");
@@ -141,6 +143,25 @@ export function useConsole() {
     setRunHistory(items);
   }
 
+  function formatFxProviderLabel(source: string): string {
+    if (source.includes("YAHOO")) return "Yahoo Finance";
+    if (source.includes("OPEN_ER")) return "Open ExchangeRate";
+    if (source.includes("FRANKFURTER")) return "ECB Frankfurter";
+    return source;
+  }
+
+  function syncInitialPreviewWithFx(rateIdr: number) {
+    const initialBomCode = SYNTHETIC_BOMS[0].bomCode;
+    setRunsByBom((prev) => {
+      const current = prev[initialBomCode];
+      if (!current || current.runCode !== "RUN-TP-2601") return prev;
+      return {
+        ...prev,
+        [initialBomCode]: buildInitialGarmentRun(rateIdr),
+      };
+    });
+  }
+
   useEffect(() => {
     let active = true;
     let resolvedSession = "default";
@@ -185,6 +206,9 @@ export function useConsole() {
           setFxThresholdInput(String(fx.breachThresholdIdr));
         }
         setFxSourceLabel(fx.live ? "live" : "saved");
+        setFxProviderName(fx.live ? formatFxProviderLabel(fx.source) : null);
+        setFxUpdatedAt(fx.providerUpdatedAt ?? fx.capturedAt ?? null);
+        syncInitialPreviewWithFx(fx.rateIdr);
       })
       .finally(() => {
         if (active) setIsFetchingFx(false);
@@ -214,6 +238,9 @@ export function useConsole() {
     if (fx) {
       setFxInput(String(fx.rateIdr));
       setFxSourceLabel(fx.live ? "live" : "saved");
+      setFxProviderName(fx.live ? formatFxProviderLabel(fx.source) : null);
+      setFxUpdatedAt(fx.providerUpdatedAt ?? fx.capturedAt ?? null);
+      syncInitialPreviewWithFx(fx.rateIdr);
       announce(tr(`Updated USD rate to Rp ${fx.rateIdr.toLocaleString("id-ID")}.`, `Kurs USD diperbarui ke Rp ${fx.rateIdr.toLocaleString("id-ID")}.`));
     } else {
       announce(tr("Could not reach live FX feed; keeping current rate.", "Kurs langsung tidak bisa diambil; kurs saat ini dipertahankan."));
@@ -1167,6 +1194,9 @@ export function useConsole() {
     setFxInput(String(FX_BENCHMARK.rateIdr));
     setFxThresholdInput(String(FX_BENCHMARK.breachThresholdIdr));
     setFxSourceLabel("saved");
+    setFxProviderName(null);
+    setFxUpdatedAt(null);
+    void handleRefreshLiveFx();
     setSelectedBomCode(boms[0]?.bomCode ?? SYNTHETIC_BOMS[0].bomCode);
     setShowRejectBox(false);
     setShowEditBox(false);
@@ -1305,6 +1335,8 @@ export function useConsole() {
     setFxThresholdInput,
     fxSourceLabel,
     setFxSourceLabel,
+    fxProviderName,
+    fxUpdatedAt,
     isFetchingFx,
     setIsFetchingFx,
     activePhaseText,
