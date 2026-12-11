@@ -1,9 +1,9 @@
-"""Live USD/IDR exchange rate fetcher with multi-provider intraday fallback.
+"""Live USD/IDR exchange rate fetcher with multi-provider mid-market fallback.
 
-Uses free, keyless public FX endpoints in order of freshness:
-  1. Yahoo Finance intraday spot (IDR=X)
-  2. Open ExchangeRate API (daily market spot)
-  3. Frankfurter API (ECB reference rates)
+Uses free, keyless public FX endpoints in order of accuracy and freshness:
+  1. Wise live mid-market rate (real-time spot)
+  2. Open ExchangeRate API (daily mid-market spot)
+  3. Frankfurter API (ECB reference rate)
 Never crashes if offline: falls back cleanly to .env fallback config.
 """
 
@@ -24,13 +24,12 @@ _REQUEST_HEADERS = {
 }
 
 
-def _extract_yahoo(data: dict[str, Any]) -> tuple[float, str | None]:
-    meta = data["chart"]["result"][0]["meta"]
-    price = float(meta["regularMarketPrice"])
-    ts = meta.get("regularMarketTime")
+def _extract_wise(data: dict[str, Any]) -> tuple[float, str | None]:
+    price = float(data["value"])
+    ts_ms = data.get("time")
     updated = (
-        datetime.fromtimestamp(int(ts), tz=timezone.utc).isoformat()
-        if isinstance(ts, (int, float)) and ts > 0
+        datetime.fromtimestamp(int(ts_ms) / 1000.0, tz=timezone.utc).isoformat()
+        if isinstance(ts_ms, (int, float)) and ts_ms > 0
         else None
     )
     return price, updated
@@ -55,12 +54,12 @@ def _extract_frankfurter(data: dict[str, Any]) -> tuple[float, str | None]:
 
 
 def fetch_live_usd_idr_sync(timeout: float = 3.5) -> dict[str, Any]:
-    """Fetches current USD/IDR spot rate synchronously with three-provider fallback."""
+    """Fetches current USD/IDR mid-market spot rate synchronously with three-provider fallback."""
     providers: list[tuple[str, str, Callable[[dict[str, Any]], tuple[float, str | None]]]] = [
         (
-            "https://query1.finance.yahoo.com/v8/finance/chart/IDR=X?interval=1m&range=1d",
-            "YAHOO_FINANCE_LIVE",
-            _extract_yahoo,
+            "https://wise.com/rates/live?source=USD&target=IDR",
+            "WISE_MID_MARKET_LIVE",
+            _extract_wise,
         ),
         ("https://open.er-api.com/v6/latest/USD", "OPEN_ER_API_LIVE", _extract_open_er),
         (

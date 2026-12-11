@@ -73,6 +73,7 @@ export function useConsole() {
   const [fxSourceLabel, setFxSourceLabel] = useState<"saved" | "live" | "upload">("saved");
   const [fxProviderName, setFxProviderName] = useState<string | null>(null);
   const [fxUpdatedAt, setFxUpdatedAt] = useState<string | null>(null);
+  const [fxJustRefreshed, setFxJustRefreshed] = useState<boolean>(false);
   const [isFetchingFx, setIsFetchingFx] = useState<boolean>(false);
   const [activePhaseText, setActivePhaseText] = useState<string | null>(null);
   const [announcement, setAnnouncement] = useState<string>("");
@@ -144,7 +145,7 @@ export function useConsole() {
   }
 
   function formatFxProviderLabel(source: string): string {
-    if (source.includes("YAHOO")) return "Yahoo Finance";
+    if (source.includes("WISE")) return "Wise mid-market";
     if (source.includes("OPEN_ER")) return "Open ExchangeRate";
     if (source.includes("FRANKFURTER")) return "ECB Frankfurter";
     return source;
@@ -233,14 +234,17 @@ export function useConsole() {
 
   async function handleRefreshLiveFx() {
     setIsFetchingFx(true);
+    setFxJustRefreshed(false);
     const threshold = Number(fxThresholdInput) || FX_BENCHMARK.breachThresholdIdr;
     const fx = await fetchLiveFxRate(threshold);
     if (fx) {
       setFxInput(String(fx.rateIdr));
       setFxSourceLabel(fx.live ? "live" : "saved");
       setFxProviderName(fx.live ? formatFxProviderLabel(fx.source) : null);
-      setFxUpdatedAt(fx.providerUpdatedAt ?? fx.capturedAt ?? null);
+      setFxUpdatedAt(fx.capturedAt ?? fx.providerUpdatedAt ?? new Date().toISOString());
       syncInitialPreviewWithFx(fx.rateIdr);
+      setFxJustRefreshed(true);
+      window.setTimeout(() => setFxJustRefreshed(false), 1600);
       announce(tr(`Updated USD rate to Rp ${fx.rateIdr.toLocaleString("id-ID")}.`, `Kurs USD diperbarui ke Rp ${fx.rateIdr.toLocaleString("id-ID")}.`));
     } else {
       announce(tr("Could not reach live FX feed; keeping current rate.", "Kurs langsung tidak bisa diambil; kurs saat ini dipertahankan."));
@@ -1337,6 +1341,7 @@ export function useConsole() {
     setFxSourceLabel,
     fxProviderName,
     fxUpdatedAt,
+    fxJustRefreshed,
     isFetchingFx,
     setIsFetchingFx,
     activePhaseText,

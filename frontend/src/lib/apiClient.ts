@@ -379,7 +379,7 @@ export async function fetchLiveFxRate(
     window.clearTimeout(timer);
     if (res.ok) {
       const d = await res.json();
-      const rate = Math.round(n(d.rate_idr));
+      const rate = Math.round(n(d.rate_idr) * 100) / 100;
       if (rate >= 10000 && rate <= 35000) {
         return {
           rateIdr: rate,
@@ -408,7 +408,7 @@ export async function fetchLiveFxRate(
         const rates = d.rates as Record<string, unknown> | undefined;
         const unix = Number(d.time_last_update_unix);
         return {
-          rate: Math.round(Number(rates?.IDR)),
+          rate: Math.round(Number(rates?.IDR) * 100) / 100,
           updatedAt: Number.isFinite(unix) && unix > 0 ? new Date(unix * 1000).toISOString() : null,
         };
       },
@@ -420,7 +420,7 @@ export async function fetchLiveFxRate(
         const rates = d.rates as Record<string, unknown> | undefined;
         const dateStr = typeof d.date === "string" ? d.date : null;
         return {
-          rate: Math.round(Number(rates?.IDR)),
+          rate: Math.round(Number(rates?.IDR) * 100) / 100,
           updatedAt: dateStr ? `${dateStr}T00:00:00Z` : null,
         };
       },

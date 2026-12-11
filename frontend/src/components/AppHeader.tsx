@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import {
   ArrowCounterClockwiseIcon,
   ArrowsClockwiseIcon,
+  CheckIcon,
   ClockCounterClockwiseIcon,
   CloudCheckIcon,
   CloudSlashIcon,
@@ -184,18 +185,28 @@ export function PageHeader({ children, meta }: { children: React.ReactNode; meta
       <div className="flex items-center gap-2">
         <div
           className="flex h-9 items-center gap-1.5 rounded-[8px] border border-border bg-surface pl-3 pr-1"
-          data-tip={
-            c.fxSourceLabel === "live" && c.fxProviderName
-              ? `${t.header.fxSource.live} (${c.fxProviderName})`
-              : t.header.fxSource[c.fxSourceLabel]
-          }
+          data-tip={(() => {
+            const base =
+              c.fxSourceLabel === "live" && c.fxProviderName
+                ? `${t.header.fxSource.live} (${c.fxProviderName})`
+                : t.header.fxSource[c.fxSourceLabel];
+            if (!c.fxUpdatedAt) return base;
+            const timeStr = new Date(c.fxUpdatedAt).toLocaleTimeString(locale, {
+              hour: "2-digit",
+              minute: "2-digit",
+              second: "2-digit",
+            });
+            return `${base} · ${timeStr}`;
+          })()}
         >
           <span
             aria-hidden="true"
             className={`h-1.5 w-1.5 rounded-full ${c.fxSourceLabel === "live" ? "bg-accent" : "bg-muted/45"}`}
           />
           <span className="text-[12px] text-muted">USD/IDR</span>
-          <span className="num text-[13.5px] font-semibold">{Number(c.fxInput || 0).toLocaleString(locale, { maximumFractionDigits: 0 })}</span>
+          <span className="num text-[13.5px] font-semibold">
+            {Number(c.fxInput || 0).toLocaleString(locale, { maximumFractionDigits: 2 })}
+          </span>
           <button
             type="button"
             className="btn btn-ghost btn-sm btn-icon !h-7 !w-7 !rounded-[6px]"
@@ -203,7 +214,13 @@ export function PageHeader({ children, meta }: { children: React.ReactNode; meta
             disabled={c.isFetchingFx}
             aria-label={t.header.refreshFx}
           >
-            {c.isFetchingFx ? <progress className="spinner !size-3.5" aria-label={t.common.loading} /> : <ArrowsClockwiseIcon size={15} />}
+            {c.isFetchingFx ? (
+              <progress className="spinner !size-3.5" aria-label={t.common.loading} />
+            ) : c.fxJustRefreshed ? (
+              <CheckIcon size={15} weight="bold" className="text-accent-ink" />
+            ) : (
+              <ArrowsClockwiseIcon size={15} />
+            )}
           </button>
         </div>
 

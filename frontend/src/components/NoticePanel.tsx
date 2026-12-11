@@ -8,7 +8,7 @@ import { useLang } from "@/lib/i18n";
 /** The input: one composer card, the supplier message plus its tools. */
 export function NoticePanel() {
   const c = useC();
-  const { t } = useLang();
+  const { t, locale } = useLang();
   const ids = { msg: useId(), fx: useId(), alert: useId(), floor: useId() };
   const bom = c.selectedBom;
   const message = c.signalDrafts[bom.bomCode] ?? "";
@@ -129,7 +129,7 @@ export function NoticePanel() {
                 <input
                   id={ids.fx}
                   className="field num"
-                  inputMode="numeric"
+                  inputMode="decimal"
                   value={c.fxInput}
                   onChange={(e) => {
                     c.setFxInput(e.target.value);
@@ -137,9 +137,19 @@ export function NoticePanel() {
                   }}
                 />
                 <p className="mt-1 text-[11.5px] text-muted">
-                  {c.fxSourceLabel === "live" && c.fxProviderName
-                    ? `${t.header.fxSource.live} · ${c.fxProviderName}`
-                    : t.header.fxSource[c.fxSourceLabel]}
+                  {(() => {
+                    const base =
+                      c.fxSourceLabel === "live" && c.fxProviderName
+                        ? `${t.header.fxSource.live} · ${c.fxProviderName}`
+                        : t.header.fxSource[c.fxSourceLabel];
+                    if (!c.fxUpdatedAt || c.fxSourceLabel !== "live") return base;
+                    const timeStr = new Date(c.fxUpdatedAt).toLocaleTimeString(locale, {
+                      hour: "2-digit",
+                      minute: "2-digit",
+                      second: "2-digit",
+                    });
+                    return `${base} · ${timeStr}`;
+                  })()}
                 </p>
               </div>
               <div>
