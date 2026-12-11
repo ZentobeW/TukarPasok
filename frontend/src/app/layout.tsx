@@ -1,50 +1,50 @@
 import type { Metadata, Viewport } from "next";
-import { IBM_Plex_Mono, Poppins } from "next/font/google";
+import { Archivo, IBM_Plex_Mono } from "next/font/google";
+import { LangProvider } from "@/lib/i18n";
 import "./globals.css";
 
-const poppins = Poppins({
+const archivo = Archivo({
   subsets: ["latin"],
-  variable: "--font-sans",
-  weight: ["400", "500", "600", "700"],
+  variable: "--font-archivo",
+  axes: ["wdth"],
   display: "swap",
 });
 
-const ibmPlexMono = IBM_Plex_Mono({
+const plexMono = IBM_Plex_Mono({
   subsets: ["latin"],
-  variable: "--font-mono",
-  weight: ["400", "500", "600", "700"],
+  variable: "--font-plex-mono",
+  weight: ["400", "500", "600"],
   display: "swap",
 });
 
 export const metadata: Metadata = {
-  title: "TukarPasok | Procurement Control & Shock Response Workspace",
+  title: "TukarPasok | Kendali pengadaan",
   description:
-    "B2B digital e-procurement shock response console for Indonesian mid-size factories. Parses supplier price-hike alerts, computes deterministic margin impact, matches domestic mill splits, and enforces human approval before Sample-RFQ dispatch.",
+    "Konsol pengadaan B2B untuk pabrik menengah Indonesia: membaca pemberitahuan kenaikan harga pemasok, menghitung dampak margin, menyusun rencana pabrik lokal, dan mewajibkan persetujuan manusia sebelum permintaan sampel dikirim.",
 };
 
 export const viewport: Viewport = {
   width: "device-width",
   initialScale: 1,
+  themeColor: [
+    { media: "(prefers-color-scheme: light)", color: "#F3F6F8" },
+    { media: "(prefers-color-scheme: dark)", color: "#0F1418" },
+  ],
 };
 
-const FOUC_SCRIPT = `(function(){try{var s=localStorage.getItem("color-scheme");var m=document.querySelector('meta[name="color-scheme"]');if(m&&(s==="light"||s==="dark")){m.setAttribute("content",s);}}catch(e){}})();`;
+// Applies a saved light/dark choice before first paint to avoid a theme flash.
+const THEME_SCRIPT = `(function(){try{var t=localStorage.getItem("tukarpasok_theme");if(t==="light"||t==="dark"){document.documentElement.setAttribute("data-theme",t);}}catch(e){}})();`;
 
-export default function RootLayout({
-  children,
-}: Readonly<{
-  children: React.ReactNode;
-}>) {
+export default function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
   return (
-    <html
-      lang="en"
-      className={`${poppins.variable} ${ibmPlexMono.variable}`}
-      suppressHydrationWarning
-    >
+    <html lang="id" className={`${archivo.variable} ${plexMono.variable}`} suppressHydrationWarning>
       <head>
         <meta name="color-scheme" content="light dark" />
-        <script dangerouslySetInnerHTML={{ __html: FOUC_SCRIPT }} />
+        <script dangerouslySetInnerHTML={{ __html: THEME_SCRIPT }} />
       </head>
-      <body>{children}</body>
+      <body>
+        <LangProvider>{children}</LangProvider>
+      </body>
     </html>
   );
 }

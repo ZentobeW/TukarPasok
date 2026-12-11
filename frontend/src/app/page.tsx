@@ -1,5 +1,5 @@
-import { ProcurementConsole } from "@/components/ProcurementConsole";
+import { App } from "@/components/App";
 
-export default function HomePage() {
-  return <ProcurementConsole />;
+export default function Page() {
+  return <App />;
 }
