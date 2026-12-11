@@ -1,24 +1,66 @@
 "use client";
 
-import { useState } from "react";
+import { useId, useState } from "react";
+import { BuildingsIcon, CaretDownIcon, PackageIcon } from "@phosphor-icons/react";
+import { PageHeader } from "@/components/AppHeader";
+import { useC } from "@/components/console-context";
 import { DecisionPanel } from "@/components/DecisionPanel";
 import { NoticePanel } from "@/components/NoticePanel";
-import { TracePanel } from "@/components/TracePanel";
+import { TraceDrawer } from "@/components/TracePanel";
+import { useLang } from "@/lib/i18n";
 
 export function Workspace() {
-  const [traceOpen, setTraceOpen] = useState(true);
+  const c = useC();
+  const { t, locale } = useLang();
+  const bomId = useId();
+  const [traceOpen, setTraceOpen] = useState(false);
+  const bom = c.selectedBom;
 
   return (
-    <div
-      className={`grid grid-cols-1 items-start gap-4 lg:grid-cols-[minmax(300px,360px)_minmax(0,1fr)] ${
-        traceOpen ? "xl:grid-cols-[minmax(300px,360px)_minmax(0,1fr)_minmax(280px,340px)]" : "xl:grid-cols-[minmax(300px,360px)_minmax(0,1fr)_56px]"
-      }`}
-    >
-      <NoticePanel />
-      <DecisionPanel />
-      <div className="lg:col-span-2 xl:col-span-1">
-        <TracePanel open={traceOpen} onToggle={() => setTraceOpen((v) => !v)} />
+    <>
+      <PageHeader
+        meta={
+          <>
+            <span className="flex items-center gap-1.5">
+              <BuildingsIcon size={15} />
+              {bom.factoryName.replace(" (Synthetic)", "")}
+            </span>
+            <span className="flex items-center gap-1.5">
+              <PackageIcon size={15} />
+              <span className="num">{bom.batchUnits.toLocaleString(locale)}</span> {bom.unitLabel}
+            </span>
+          </>
+        }
+      >
+        <div className="relative -ml-2 inline-flex max-w-full items-center gap-2 rounded-[8px] px-2 py-0.5 has-[select:focus-visible]:outline-2 has-[select:focus-visible]:outline-[var(--focus)] has-[select:hover]:bg-surface-2 has-[select:focus-visible]:outline">
+          <h1 className="truncate text-[24px] sm:text-[28px]">
+            {bom.productName}
+          </h1>
+          <CaretDownIcon size={18} weight="bold" className="shrink-0 text-muted" />
+          <label htmlFor={bomId} className="sr-only">
+            {t.notice.order}
+          </label>
+          <select
+            id={bomId}
+            className="absolute inset-0 h-full w-full cursor-pointer appearance-none opacity-0"
+            value={bom.bomCode}
+            onChange={(e) => c.handleSelectBom(e.target.value)}
+          >
+            {c.boms.map((b) => (
+              <option key={b.bomCode} value={b.bomCode}>
+                {b.productName}
+              </option>
+            ))}
+          </select>
+        </div>
+      </PageHeader>
+
+      <div className="grid grid-cols-1 items-start gap-8 lg:grid-cols-[minmax(320px,380px)_minmax(0,1fr)] xl:gap-12">
+        <NoticePanel />
+        <DecisionPanel onOpenTrace={() => setTraceOpen(true)} />
       </div>
-    </div>
+
+      <TraceDrawer open={traceOpen} onClose={() => setTraceOpen(false)} />
+    </>
   );
 }

@@ -1,23 +1,22 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { useC } from "@/components/console-context";
 import {
-  FlagGb,
-  FlagId,
-  IconCloudCheck,
-  IconCloudOff,
-  IconFactory,
-  IconHistory,
-  IconMonitor,
-  IconMoon,
-  IconRefresh,
-  IconReset,
-  IconSettings,
-  IconSun,
-  IconSwap,
-  IconWorkspace,
-} from "@/components/icons";
+  ArrowCounterClockwiseIcon,
+  ArrowsClockwiseIcon,
+  ClockCounterClockwiseIcon,
+  CloudCheckIcon,
+  CloudSlashIcon,
+  DesktopIcon,
+  FactoryIcon,
+  GearSixIcon,
+  MoonIcon,
+  SquaresFourIcon,
+  SunIcon,
+  UserSwitchIcon,
+} from "@phosphor-icons/react";
+import { useC } from "@/components/console-context";
+import { FlagGb, FlagId, LogoMark, Wordmark } from "@/components/icons";
 import { fmt, useLang } from "@/lib/i18n";
 import type { DockView } from "@/lib/useConsole";
 
@@ -54,145 +53,162 @@ function useThemeChoice(): [ThemeChoice, (t: ThemeChoice) => void] {
   return [theme, apply];
 }
 
-export function AppHeader() {
+/** Icon rail on tablet and up, a top strip on phones. */
+export function Rail() {
   const c = useC();
-  const { t, lang, setLang, locale } = useLang();
+  const { t, lang, setLang } = useLang();
   const [theme, setTheme] = useThemeChoice();
 
-  const nav: Array<{ id: DockView; label: string; icon: React.ReactNode }> = [
-    { id: "workspace", label: t.nav.workspace, icon: <IconWorkspace size={18} /> },
-    { id: "suppliers", label: t.nav.mills, icon: <IconFactory size={18} /> },
-    { id: "history", label: t.nav.history, icon: <IconHistory size={18} /> },
+  const nav: Array<{ id: DockView; label: string; Icon: typeof FactoryIcon }> = [
+    { id: "workspace", label: t.nav.workspace, Icon: SquaresFourIcon },
+    { id: "suppliers", label: t.nav.mills, Icon: FactoryIcon },
+    { id: "history", label: t.nav.history, Icon: ClockCounterClockwiseIcon },
   ];
 
+  return (
+    <aside className="sticky top-0 z-30 flex items-center gap-2 border-b border-border bg-bg/90 px-4 py-2.5 backdrop-blur-sm md:h-dvh md:flex-col md:gap-0 md:border-b-0 md:border-r md:px-0 md:py-4">
+      <span className="flex items-center gap-2 md:mb-6" title="TukarPasok">
+        <LogoMark size={30} />
+        <Wordmark className="md:sr-only" />
+      </span>
+
+      <nav aria-label={t.nav.label} className="ml-auto md:ml-0">
+        <ul className="flex gap-1 md:flex-col md:gap-2">
+          {nav.map(({ id, label, Icon }) => {
+            const active = c.dockView === id;
+            return (
+              <li key={id}>
+                <button
+                  type="button"
+                  onClick={() => c.setDockView(id)}
+                  aria-current={active ? "page" : undefined}
+                  aria-label={label}
+                  data-tip={label}
+                  data-tip-side="right"
+                  className={`btn btn-icon h-10 w-10 rounded-[10px] ${active ? "bg-surface-2 text-fg shadow-[inset_0_0_0_1px_var(--border)]" : "btn-ghost"}`}
+                >
+                  <Icon size={20} weight={active ? "fill" : "regular"} />
+                </button>
+              </li>
+            );
+          })}
+        </ul>
+      </nav>
+
+      <div className="flex items-center gap-1 md:mt-auto md:flex-col md:gap-2">
+        {c.backendChecked ? (
+          <span
+            className={`flex h-10 w-10 items-center justify-center ${c.isLiveBackend ? "text-muted" : "text-warn"}`}
+            data-tip={c.isLiveBackend ? `${t.header.connectedTip} (${c.backendHealth.model})` : t.header.offlineTip}
+            data-tip-side="right"
+            tabIndex={0}
+            aria-label={c.isLiveBackend ? t.header.connected : t.header.offline}
+          >
+            {c.isLiveBackend ? <CloudCheckIcon size={20} /> : <CloudSlashIcon size={20} />}
+          </span>
+        ) : null}
+
+        <button
+          type="button"
+          popoverTarget="settings-menu"
+          className="btn btn-ghost btn-icon h-10 w-10 rounded-[10px]"
+          aria-label={t.header.settings}
+          data-tip={t.header.settings}
+          data-tip-side="right"
+        >
+          <GearSixIcon size={20} />
+        </button>
+
+        <div id="settings-menu" popover="auto" className="menu" data-side="right" aria-label={t.header.settings}>
+          <div className="menu-row">
+            <span className="text-muted">{t.header.language}</span>
+            <div className="seg" role="group" aria-label={t.header.langGroup}>
+              <button type="button" aria-pressed={lang === "id"} onClick={() => setLang("id")} aria-label={t.header.langId}>
+                <FlagId size={16} />
+                ID
+              </button>
+              <button type="button" aria-pressed={lang === "en"} onClick={() => setLang("en")} aria-label={t.header.langEn}>
+                <FlagGb size={16} />
+                EN
+              </button>
+            </div>
+          </div>
+          <div className="menu-row">
+            <span className="text-muted">{t.header.theme}</span>
+            <div className="seg" role="group" aria-label={t.header.themeGroup}>
+              {(
+                [
+                  ["light", SunIcon, t.header.themeLight],
+                  ["system", DesktopIcon, t.header.themeSystem],
+                  ["dark", MoonIcon, t.header.themeDark],
+                ] as const
+              ).map(([value, Icon, label]) => (
+                <button key={value} type="button" aria-pressed={theme === value} onClick={() => setTheme(value)} aria-label={label}>
+                  <Icon size={16} />
+                </button>
+              ))}
+            </div>
+          </div>
+          <div className="my-1 h-px bg-border" />
+          <button
+            type="button"
+            className="menu-row w-full !justify-start text-danger hover:bg-danger-soft"
+            popoverTarget="settings-menu"
+            popoverTargetAction="hide"
+            onClick={c.handleResetWorkspace}
+          >
+            <ArrowCounterClockwiseIcon size={16} />
+            {t.header.resetLabel}
+          </button>
+        </div>
+      </div>
+    </aside>
+  );
+}
+
+/** Page title on the left; rate, demo marker and persona on the right. */
+export function PageHeader({ children, meta }: { children: React.ReactNode; meta?: React.ReactNode }) {
+  const c = useC();
+  const { t, locale } = useLang();
   const isManager = c.activeRole === "APPROVER";
   const otherRole = isManager ? t.header.roleStaff : t.header.roleManager;
   const persona = isManager ? t.header.roleManagerName : t.header.roleStaffName;
 
   return (
-    <header className="border-b border-border bg-surface">
-      <div className="mx-auto flex max-w-[1600px] items-center gap-4 px-4 py-2.5 sm:px-6">
-        <span className="text-[19px] font-bold tracking-tight" style={{ fontStretch: "118%" }}>
-          {t.brand.name}
-        </span>
+    <header className="mb-8 flex flex-wrap items-start gap-x-6 gap-y-4">
+      <div className="min-w-[min(100%,260px)] flex-1">
+        {children}
+        {meta ? <div className="mt-1.5 flex flex-wrap items-center gap-x-4 gap-y-1 text-[13px] text-muted">{meta}</div> : null}
+      </div>
 
-        <nav aria-label={t.nav.label}>
-          <ul className="flex gap-1">
-            {nav.map((item) => {
-              const active = c.dockView === item.id;
-              return (
-                <li key={item.id}>
-                  <button
-                    type="button"
-                    onClick={() => c.setDockView(item.id)}
-                    aria-current={active ? "page" : undefined}
-                    title={item.label}
-                    className={`btn btn-sm gap-2 ${active ? "bg-surface-2 text-fg" : "btn-ghost text-muted"}`}
-                  >
-                    {item.icon}
-                    <span className="sr-only md:not-sr-only">{item.label}</span>
-                  </button>
-                </li>
-              );
-            })}
-          </ul>
-        </nav>
-
-        <div className="ml-auto flex items-center gap-2">
-          {c.backendChecked ? (
-            <span
-              className={`flex h-8 w-8 items-center justify-center ${c.isLiveBackend ? "text-success" : "text-error"}`}
-              title={c.isLiveBackend ? `${t.header.connectedTip} (${c.backendHealth.model})` : t.header.offlineTip}
-            >
-              {c.isLiveBackend ? <IconCloudCheck size={20} /> : <IconCloudOff size={20} />}
-              <span className="sr-only">{c.isLiveBackend ? t.header.connected : t.header.offline}</span>
-            </span>
-          ) : null}
-
-          <div className="hidden items-center gap-1.5 rounded-[6px] border border-border bg-surface-2 py-0.5 pl-2.5 pr-0.5 sm:flex" title={t.header.fxSource[c.fxSourceLabel]}>
-            <span className="text-[12px] text-muted">USD/IDR</span>
-            <span className="num text-[13.5px] font-semibold">{Number(c.fxInput || 0).toLocaleString(locale, { maximumFractionDigits: 0 })}</span>
-            <button
-              type="button"
-              className="btn btn-ghost btn-sm !min-h-7 !rounded-[4px] !px-1.5"
-              onClick={c.handleRefreshLiveFx}
-              disabled={c.isFetchingFx}
-              aria-label={t.header.refreshFx}
-              title={t.header.refreshFx}
-            >
-              {c.isFetchingFx ? <progress className="spinner" aria-label={t.common.loading} /> : <IconRefresh size={16} />}
-            </button>
-          </div>
-
+      <div className="flex items-center gap-2">
+        <div className="flex h-9 items-center gap-1 rounded-[8px] border border-border bg-surface pl-3 pr-1" data-tip={t.header.fxSource[c.fxSourceLabel]}>
+          <span className="text-[12px] text-muted">USD/IDR</span>
+          <span className="num text-[13.5px] font-semibold">{Number(c.fxInput || 0).toLocaleString(locale, { maximumFractionDigits: 0 })}</span>
           <button
             type="button"
-            className="btn btn-tertiary btn-sm gap-2 !pl-1.5"
-            onClick={() => c.setActiveRole(isManager ? "OPERATOR" : "APPROVER")}
-            title={`${persona}. ${fmt(t.header.switchTo, { role: otherRole })}`}
-            aria-label={`${persona}. ${fmt(t.header.switchTo, { role: otherRole })}`}
+            className="btn btn-ghost btn-sm btn-icon !h-7 !w-7 !rounded-[6px]"
+            onClick={c.handleRefreshLiveFx}
+            disabled={c.isFetchingFx}
+            aria-label={t.header.refreshFx}
           >
-            <span
-              aria-hidden="true"
-              className={`flex h-6 w-6 items-center justify-center rounded-full text-[11.5px] font-bold ${
-                isManager ? "bg-brand text-on-brand" : "bg-surface-2 text-fg shadow-[inset_0_0_0_1px_var(--control)]"
-              }`}
-            >
-              {isManager ? "B" : "R"}
-            </span>
-            <span>{isManager ? t.header.roleManager : t.header.roleStaff}</span>
-            <IconSwap size={15} className="text-muted" />
+            {c.isFetchingFx ? <progress className="spinner !size-3.5" aria-label={t.common.loading} /> : <ArrowsClockwiseIcon size={15} />}
           </button>
-
-          <button
-            type="button"
-            popoverTarget="settings-menu"
-            className="btn btn-ghost btn-sm !px-1.5"
-            aria-label={t.header.settings}
-            title={t.header.settings}
-          >
-            <IconSettings size={20} />
-          </button>
-
-          <div id="settings-menu" popover="auto" className="menu" aria-label={t.header.settings}>
-            <div className="flex items-center justify-between gap-6">
-              <span className="text-[13px] text-muted">{t.header.language}</span>
-              <div className="seg" role="group" aria-label={t.header.langGroup}>
-                <button type="button" aria-pressed={lang === "id"} onClick={() => setLang("id")} aria-label={t.header.langId} title={t.header.langId}>
-                  <FlagId />
-                </button>
-                <button type="button" aria-pressed={lang === "en"} onClick={() => setLang("en")} aria-label={t.header.langEn} title={t.header.langEn}>
-                  <FlagGb />
-                </button>
-              </div>
-            </div>
-            <div className="flex items-center justify-between gap-6">
-              <span className="text-[13px] text-muted">{t.header.theme}</span>
-              <div className="seg" role="group" aria-label={t.header.themeGroup}>
-                {(
-                  [
-                    ["light", <IconSun key="l" size={16} />, t.header.themeLight],
-                    ["system", <IconMonitor key="s" size={16} />, t.header.themeSystem],
-                    ["dark", <IconMoon key="d" size={16} />, t.header.themeDark],
-                  ] as const
-                ).map(([value, icon, label]) => (
-                  <button key={value} type="button" aria-pressed={theme === value} onClick={() => setTheme(value)} aria-label={label} title={label}>
-                    {icon}
-                  </button>
-                ))}
-              </div>
-            </div>
-            <button
-              type="button"
-              className="btn btn-ghost btn-sm w-full !justify-start text-error"
-              popoverTarget="settings-menu"
-              popoverTargetAction="hide"
-              onClick={c.handleResetWorkspace}
-            >
-              <IconReset size={16} />
-              {t.header.resetLabel}
-            </button>
-          </div>
         </div>
+
+        <button
+          type="button"
+          className="btn btn-tertiary !h-9 gap-2 !pl-1.5 !pr-2.5"
+          onClick={() => c.setActiveRole(isManager ? "OPERATOR" : "APPROVER")}
+          data-tip={fmt(t.header.switchTo, { role: otherRole })}
+          aria-label={`${persona}. ${fmt(t.header.switchTo, { role: otherRole })}`}
+        >
+          <span aria-hidden="true" className="avatar" data-role={c.activeRole}>
+            {isManager ? "B" : "R"}
+          </span>
+          <span>{isManager ? t.header.roleManager : t.header.roleStaff}</span>
+          <UserSwitchIcon size={16} className="text-muted" />
+        </button>
       </div>
     </header>
   );
@@ -204,14 +220,14 @@ export function OfflineBanner() {
   if (!c.backendChecked || (c.isLiveBackend && !c.backendError)) return null;
 
   return (
-    <div role="status" className="border-b border-warning-ink bg-warning-bg text-warning-ink">
-      <div className="mx-auto flex max-w-[1600px] flex-wrap items-center justify-between gap-3 px-4 py-2 text-[13.5px] sm:px-6">
+    <div role="status" className="border-b border-border bg-warn-soft text-warn">
+      <div className="mx-auto flex max-w-[1440px] flex-wrap items-center justify-between gap-3 px-5 py-2 text-[13px] md:px-10">
         <p className="flex items-center gap-2">
-          <IconCloudOff size={18} className="shrink-0" />
+          <CloudSlashIcon size={16} className="shrink-0" />
           {c.backendError ? `${t.offline.failed}: ${c.backendError}` : t.header.offlineTip}
         </p>
-        <button type="button" className="btn btn-tertiary btn-sm" onClick={c.handleRetryBackend} disabled={c.isRetryingBackend}>
-          <IconRefresh size={16} />
+        <button type="button" className="btn btn-ghost btn-sm !text-warn" onClick={c.handleRetryBackend} disabled={c.isRetryingBackend}>
+          <ArrowsClockwiseIcon size={15} />
           {c.isRetryingBackend ? t.offline.retrying : t.offline.retry}
         </button>
       </div>

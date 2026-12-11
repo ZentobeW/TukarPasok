@@ -2,7 +2,7 @@
 
 import { useEffect, useRef } from "react";
 import { useC } from "@/components/console-context";
-import { IconClose, IconFile } from "@/components/icons";
+import { FilePdfIcon, PrinterIcon, XIcon } from "@phosphor-icons/react";
 import { formatPct, useLang } from "@/lib/i18n";
 import { formatIdr } from "@/lib/procurementEngine";
 
@@ -20,20 +20,20 @@ function SheetBody() {
     <div className="flex flex-col gap-5 text-[13.5px]">
       <div className="print-avoid-break grid grid-cols-1 gap-3 sm:grid-cols-3">
         <div>
-          <p className="eyebrow">{t.sheet.factory}</p>
+          <p className="text-[12px] text-muted">{t.sheet.factory}</p>
           <p className="mt-1 font-semibold">{bom.factoryName.replace(" (Synthetic)", "")}</p>
           <p className="text-muted">{bom.productName}</p>
           <p className="text-muted">{bom.factoryRegion}</p>
         </div>
         <div>
-          <p className="eyebrow">{t.sheet.approved}</p>
+          <p className="text-[12px] text-muted">{t.sheet.approved}</p>
           <p className="mt-1 font-semibold">{d.approvedBy.replace(" (Synthetic)", "")}</p>
           <p className="num text-muted">{d.approvedAt}</p>
         </div>
         <div>
-          <p className="eyebrow">{t.sheet.stage}</p>
+          <p className="text-[12px] text-muted">{t.sheet.stage}</p>
           <p className="mt-1 font-semibold">{stage}</p>
-          <p className="num text-muted">{run.runCode}</p>
+          <p className="code text-muted">{run.runCode}</p>
           <p className="text-[12px] text-muted">
             {t.gate.sentVia} {d.webhookTarget} ({d.webhookStatus})
           </p>
@@ -42,7 +42,7 @@ function SheetBody() {
 
       <div className="print-avoid-break">
         <p className="mb-2 font-semibold">{t.sheet.mills}</p>
-        <div className="overflow-x-auto rounded-[6px] border border-border">
+        <div className="overflow-x-auto">
           <table className="data-table">
             <thead>
               <tr>
@@ -86,17 +86,16 @@ function SheetBody() {
               [t.sheet.proposed, run.plan.proposedCogsPerUnitIdr, run.plan.proposedMarginPct],
             ] as const
           ).map(([label, cost, margin]) => (
-            <div key={label} className="rounded-[6px] border border-border px-3 py-2">
+            <div key={label} className="rounded-[8px] bg-surface-2 px-3 py-2.5">
               <dt className="text-[12px] text-muted">{label}</dt>
-              <dd className="num font-semibold">{formatIdr(cost)}</dd>
+              <dd className="num mt-0.5 text-[15px] font-semibold">{formatIdr(cost)}</dd>
               <dd className="num text-[12px] text-muted">{formatPct(margin, locale)}</dd>
             </div>
           ))}
         </dl>
       </div>
 
-      <p className="print-avoid-break rounded-[6px] border border-border bg-surface-2 px-3 py-2.5">{t.sheet.quality}</p>
-      <p className="text-[12px] font-semibold text-warning-ink">{t.sheet.synthetic}</p>
+      <p className="print-avoid-break rounded-[8px] bg-accent-soft px-3.5 py-3 text-fg">{t.sheet.quality}</p>
     </div>
   );
 }
@@ -130,7 +129,7 @@ export function RfqSheet() {
     <>
       <dialog
         ref={ref}
-        className="sheet-dialog"
+        className="modal"
         aria-labelledby="sheet-title"
         onClose={() => c.setRfqDialogOpen(false)}
         onClick={(e) => {
@@ -141,14 +140,14 @@ export function RfqSheet() {
           <div className="flex max-h-[calc(100dvh-34px)] flex-col">
             <div className="flex items-center justify-between gap-3 border-b border-border px-5 py-4">
               <div>
-                <h2 id="sheet-title" className="text-[18px]">
+                <h2 id="sheet-title" className="text-[17px]">
                   {t.sheet.title}
                 </h2>
-                <p className="num text-[12.5px] text-muted">{d.rfqCode}</p>
+                <p className="code text-muted">{d.rfqCode}</p>
               </div>
               <form method="dialog">
-                <button type="submit" className="btn btn-ghost btn-sm !px-1.5" aria-label={t.sheet.close}>
-                  <IconClose size={18} />
+                <button type="submit" className="btn btn-ghost btn-sm btn-icon" aria-label={t.sheet.close}>
+                  <XIcon size={16} />
                 </button>
               </form>
             </div>
@@ -157,12 +156,13 @@ export function RfqSheet() {
             </div>
             <div className="flex flex-wrap justify-end gap-2 border-t border-border px-5 py-3">
               {d.pdfUrl ? (
-                <a className="btn btn-tertiary btn-sm" href={d.pdfUrl} target="_blank" rel="noreferrer">
+                <a className="btn btn-tertiary" href={d.pdfUrl} target="_blank" rel="noreferrer">
+                  <FilePdfIcon size={16} />
                   {t.gate.pdf}
                 </a>
               ) : null}
-              <button type="button" className="btn btn-secondary btn-sm" onClick={print}>
-                <IconFile size={16} />
+              <button type="button" className="btn btn-secondary" onClick={print}>
+                <PrinterIcon size={16} />
                 {t.sheet.print}
               </button>
             </div>

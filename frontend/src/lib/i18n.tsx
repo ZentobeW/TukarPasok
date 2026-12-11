@@ -35,7 +35,6 @@ const en = {
     connectedTip: "Connected to Supabase and Gemini",
     offlineTip: "Backend offline: no AI, nothing saved",
     resetLabel: "Clear this session's runs and rules",
-    synthetic: "Synthetic demo data",
   },
   offline: {
     title: "Offline demo mode.",
@@ -199,7 +198,6 @@ const en = {
   mills: {
     title: "Local mills",
     subtitle: "Indonesian suppliers the agent can split orders across.",
-    synthetic: "Demo data: all mills and figures are fictional.",
     filterLabel: "Filter by material",
     all: "All materials",
     cats: { COMBED_COTTON_30S: "Cotton fabric", EVA_FOAM_SHEET: "Shoe foam", SPECIALTY_EVOH_RESIN: "Barrier resin" } as Record<string, string>,
@@ -259,7 +257,6 @@ const en = {
     shocked: "After the shock",
     proposed: "With the local plan",
     quality: "Quality first: this is a quote and sample request only. No bulk purchase order is released until your quality team approves the physical sample.",
-    synthetic: "Synthetic demo data. Factory, mills and prices on this sheet are fictional.",
   },
   status: {
     IDLE: "Ready to check",
@@ -271,6 +268,21 @@ const en = {
     NO_DOMESTIC_SUBSTITUTE: "No local mill",
   } satisfies Record<RunStatus, string>,
   common: { busy: "Working…", loading: "Loading" },
+  ui: {
+    attach: "Attach a screenshot or PDF",
+    before: "Before",
+    shocked: "After hike",
+    withPlan: "With plan",
+    floor: "Min",
+    current: "Current margin",
+    emptyHint: "Paste a supplier notice and check the impact",
+    millsShort: "{n} mills",
+    planTitle: "Mill plan",
+    noHistory: "No checks yet",
+    openWorkspace: "Open workspace",
+    persona: "Acting as",
+    more: "More",
+  },
 };
 
 type Dict = typeof en;
@@ -305,7 +317,6 @@ const id: Dict = {
     connectedTip: "Terhubung ke Supabase dan Gemini",
     offlineTip: "Backend luring: tanpa AI, tidak tersimpan",
     resetLabel: "Hapus pengecekan dan aturan sesi ini",
-    synthetic: "Data demo sintetis",
   },
   offline: {
     title: "Mode demo luring.",
@@ -469,7 +480,6 @@ const id: Dict = {
   mills: {
     title: "Pabrik lokal",
     subtitle: "Pemasok Indonesia yang bisa dipakai agen untuk membagi pesanan.",
-    synthetic: "Data demo: semua pabrik dan angka adalah fiktif.",
     filterLabel: "Saring berdasarkan bahan",
     all: "Semua bahan",
     cats: { COMBED_COTTON_30S: "Kain katun", EVA_FOAM_SHEET: "Busa sepatu", SPECIALTY_EVOH_RESIN: "Resin pelindung" },
@@ -529,7 +539,6 @@ const id: Dict = {
     shocked: "Setelah guncangan",
     proposed: "Dengan rencana lokal",
     quality: "Kualitas dulu: ini hanya permintaan penawaran dan sampel. Tidak ada pesanan massal sebelum tim mutu menyetujui sampel fisik.",
-    synthetic: "Data demo sintetis. Pabrik, pemasok, dan harga di lembar ini adalah fiktif.",
   },
   status: {
     IDLE: "Siap dicek",
@@ -541,6 +550,21 @@ const id: Dict = {
     NO_DOMESTIC_SUBSTITUTE: "Tidak ada pabrik lokal",
   },
   common: { busy: "Memproses…", loading: "Memuat" },
+  ui: {
+    attach: "Lampirkan tangkapan layar atau PDF",
+    before: "Sebelum",
+    shocked: "Setelah naik",
+    withPlan: "Dengan rencana",
+    floor: "Min",
+    current: "Margin saat ini",
+    emptyHint: "Tempel pesan pemasok lalu cek dampaknya",
+    millsShort: "{n} pabrik",
+    planTitle: "Rencana pabrik",
+    noHistory: "Belum ada pengecekan",
+    openWorkspace: "Buka ruang kerja",
+    persona: "Bertindak sebagai",
+    more: "Lainnya",
+  },
 };
 
 const DICTS: Record<Lang, Dict> = { id, en };
