@@ -25,7 +25,7 @@ jobs:
       frontend: ${{ steps.diff.outputs.frontend }}
       backend: ${{ steps.diff.outputs.backend }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           fetch-depth: 0
 
@@ -60,10 +60,10 @@ jobs:
         if: env.VERCEL_TOKEN == ''
         run: echo "::warning::VERCEL_TOKEN secret is not set, skipping the frontend deploy."
 
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         if: env.VERCEL_TOKEN != ''
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v5
         if: env.VERCEL_TOKEN != ''
         with:
           node-version: 22
@@ -89,10 +89,10 @@ jobs:
         if: env.VERCEL_TOKEN == ''
         run: echo "::warning::VERCEL_TOKEN secret is not set, skipping the API deploy."
 
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         if: env.VERCEL_TOKEN != ''
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v5
         if: env.VERCEL_TOKEN != ''
         with:
           node-version: 22
