@@ -95,7 +95,17 @@ npm install
 npm run dev
 ```
 
-Open `http://localhost:3000`. The footer shows `Connected: Supabase + gemini-4-hydrogen` when live, or an explicit `Offline demo mode` banner if the backend is stopped.
+Open `http://localhost:3000`. The cloud icon in the sidebar shows the Supabase and Gemini connection; a yellow banner appears if the backend is offline.
+
+### Deploy (automatic on push to `main`)
+
+`.github/workflows/deploy.yml` deploys to Vercel production on every push to `main`, from any contributor's machine:
+
+- `frontend/` changes deploy the `tukarpasok` project (https://tukarpasok.vercel.app).
+- `backend/` changes deploy the `tukarpasok-api` project.
+- **Actions → Deploy to Vercel → Run workflow** deploys both by hand.
+
+One-time setup by a repository admin: create a token at https://vercel.com/account/tokens (scope: the Denin team), then add it under **Settings → Secrets and variables → Actions** as `VERCEL_TOKEN`. Until it exists, the deploy jobs skip with a warning.
 
 ## 6. Key API Endpoints
 

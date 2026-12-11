@@ -1,0 +1,103 @@
+# Deploys to Vercel production on every push to main, whoever pushes.
+# Each app deploys only when its folder changed; "Run workflow" deploys both.
+# Needs one repository secret: VERCEL_TOKEN (a Vercel access token for the
+# Denin team). Without it the deploy jobs skip with a warning.
+
+name: Deploy to Vercel
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  # Not secrets: they only name the Vercel team and projects.
+  VERCEL_ORG_ID: team_JCHghnPukTiVdGVranqsp8UN
+
+jobs:
+  changes:
+    name: Detect changes
+    runs-on: ubuntu-latest
+    outputs:
+      frontend: ${{ steps.diff.outputs.frontend }}
+      backend: ${{ steps.diff.outputs.backend }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - id: diff
+        name: Which apps changed
+        env:
+          BEFORE: ${{ github.event.before }}
+        run: |
+          if [ "$GITHUB_EVENT_NAME" = "workflow_dispatch" ] || [ -z "$BEFORE" ] || [ "$BEFORE" = "0000000000000000000000000000000000000000" ] || ! git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then
+            echo "frontend=true" >> "$GITHUB_OUTPUT"
+            echo "backend=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          changed=$(git diff --name-only "$BEFORE" "$GITHUB_SHA")
+          echo "$changed"
+          echo "frontend=$(echo "$changed" | grep -q '^frontend/' && echo true || echo false)" >> "$GITHUB_OUTPUT"
+          echo "backend=$(echo "$changed" | grep -q '^backend/' && echo true || echo false)" >> "$GITHUB_OUTPUT"
+
+  frontend:
+    name: Deploy frontend
+    needs: changes
+    if: needs.changes.outputs.frontend == 'true'
+    runs-on: ubuntu-latest
+    concurrency:
+      group: vercel-frontend
+      cancel-in-progress: false
+    env:
+      VERCEL_PROJECT_ID: prj_vi9ioAjsvBXQ2M30jC9wtQx5mESb
+      VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+    steps:
+      - name: Check token
+        if: env.VERCEL_TOKEN == ''
+        run: echo "::warning::VERCEL_TOKEN secret is not set, skipping the frontend deploy."
+
+      - uses: actions/checkout@v4
+        if: env.VERCEL_TOKEN != ''
+
+      - uses: actions/setup-node@v4
+        if: env.VERCEL_TOKEN != ''
+        with:
+          node-version: 22
+
+      - name: Deploy to production
+        if: env.VERCEL_TOKEN != ''
+        working-directory: frontend
+        run: npx --yes vercel@69 deploy --prod --yes --token "$VERCEL_TOKEN"
+
+  backend:
+    name: Deploy API
+    needs: changes
+    if: needs.changes.outputs.backend == 'true'
+    runs-on: ubuntu-latest
+    concurrency:
+      group: vercel-backend
+      cancel-in-progress: false
+    env:
+      VERCEL_PROJECT_ID: prj_S2lhazfdRf0KZVlf0bKLEdwZyb5v
+      VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+    steps:
+      - name: Check token
+        if: env.VERCEL_TOKEN == ''
+        run: echo "::warning::VERCEL_TOKEN secret is not set, skipping the API deploy."
+
+      - uses: actions/checkout@v4
+        if: env.VERCEL_TOKEN != ''
+
+      - uses: actions/setup-node@v4
+        if: env.VERCEL_TOKEN != ''
+        with:
+          node-version: 22
+
+      - name: Deploy to production
+        if: env.VERCEL_TOKEN != ''
+        working-directory: backend
+        run: npx --yes vercel@69 deploy --prod --yes --token "$VERCEL_TOKEN"
