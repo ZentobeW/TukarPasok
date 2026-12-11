@@ -22,7 +22,7 @@ Built for Tech League 2026 (Software Development), GDGoC IPB University.
 
 | Layer | Technology | Role |
 | --- | --- | --- |
-| Frontend | Next.js 15, React 19, TypeScript, Tailwind CSS v4 | Deep Teal & Gold operational console (`Poppins` + `IBM Plex Mono`), Light/Dark toggle, A4 print layout |
+| Frontend | Next.js 15, React 19, TypeScript, Tailwind CSS v4, Phosphor icons | "Signal" dashboard (Geist, zinc + one signal-green accent, see `DESIGN.md`), Light/Dark toggle, A4 print layout |
 | Backend API | Python 3.12+, FastAPI, Uvicorn, Pydantic v2 | REST API, multipart upload, Telegram background sync |
 | Multimodal LLM | `google-genai` (`models.generate_content`, JSON schema) | `gemini-4-hydrogen` + multi-model fallback chain for text, screenshots, PDFs, and Indonesian constraints |
 | Deterministic Engine | Python `decimal.Decimal` | Exact COGS math, 3-scenario FX sensitivity, split-order solver, smallest-relaxation advisor |
